@@ -22,6 +22,8 @@
 //! - [`types::DataType::Float64`]
 //! - [`types::DataType::Bool`]
 //! - [`types::DataType::Utf8`]
+//! - [`types::DataType::Date`] (calendar date, `YYYY-MM-DD` at ingest; format-string parse is
+//!   [`pipeline::DataFrame::parse_date`])
 //!
 //! Across formats, empty cells / empty strings / explicit JSON `null` map to [`types::Value::Null`].
 //!

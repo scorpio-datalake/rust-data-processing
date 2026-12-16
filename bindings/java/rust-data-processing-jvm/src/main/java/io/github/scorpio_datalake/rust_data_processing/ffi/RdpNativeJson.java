@@ -374,6 +374,32 @@ public final class RdpNativeJson {
     return new JSONObject(json);
   }
 
+  /**
+   * Date parse, dedupe, or a comparison split. {@code payloadJson} is a serde dataset plus {@code
+   * op}: {@code parse_date}, {@code dedupe}, or {@code split_filter}.
+   */
+  public static JSONObject recipeOps(
+      Linker linker, SymbolLookup lookup, Arena arena, String payloadJson) throws Throwable {
+    MemorySegment out = arena.allocate(RDP_JSON_SLICE_LAYOUT);
+    MemorySegment payloadUtf8 = allocateUtf8CString(arena, payloadJson);
+
+    MethodHandle fn =
+        linker.downcallHandle(
+            lookup.find("rdp_recipe_ops_json").orElseThrow(),
+            FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+    fn.invokeExact(out, payloadUtf8);
+
+    String json = readJsonSliceUtf8(out, arena, "rdp_recipe_ops_json");
+
+    MethodHandle free =
+        linker.downcallHandle(
+            lookup.find("rdp_json_slice_free").orElseThrow(),
+            FunctionDescriptor.ofVoid(RDP_JSON_SLICE_LAYOUT));
+    free.invokeExact(out);
+
+    return new JSONObject(json);
+  }
+
   private static JSONObject invokePathIngest(
       Linker linker,
       SymbolLookup lookup,

@@ -9,6 +9,7 @@ use rust_data_processing as _;
 mod ingest_path;
 mod kafka;
 mod parity;
+mod recipe_ops;
 mod parity_mirrors;
 mod parity_support;
 mod pipeline_run;

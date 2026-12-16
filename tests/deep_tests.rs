@@ -537,6 +537,7 @@ fn deep_parquet_apache_fixture_ingests_supported_columns() {
             DataType::Float64 => polars::datatypes::DataType::Float64,
             DataType::Bool => polars::datatypes::DataType::Boolean,
             DataType::Utf8 => polars::datatypes::DataType::String,
+            DataType::Date => polars::datatypes::DataType::Date,
         };
         casted_cols.push(s.cast(&target).unwrap());
     }
@@ -553,6 +554,7 @@ fn deep_parquet_apache_fixture_ingests_supported_columns() {
                 (DataType::Bool, AnyValue::Boolean(v)) => Value::Bool(v),
                 (DataType::Int64, AnyValue::Int64(v)) => Value::Int64(v),
                 (DataType::Float64, AnyValue::Float64(v)) => Value::Float64(v),
+                (DataType::Date, AnyValue::Date(v)) => Value::Date(v),
                 (dt, other) => panic!("unexpected polars value for {dt:?}: {other}"),
             };
             assert_eq!(
@@ -575,7 +577,7 @@ fn deep_parquet_apache_fixture_ingests_supported_columns() {
             DataType::Utf8 => {
                 assert_reduce_parity(&ds, &field.name, ReduceOp::CountDistinctNonNull);
             }
-            DataType::Bool => {
+            DataType::Bool | DataType::Date => {
                 assert_reduce_parity(&ds, &field.name, ReduceOp::CountDistinctNonNull);
             }
         }

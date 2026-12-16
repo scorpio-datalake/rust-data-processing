@@ -1,0 +1,5 @@
+{
+  "format": "csv",
+  "header_row_index": 1,
+  "skip_footer_rows": 1
+}

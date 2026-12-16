@@ -10,8 +10,8 @@
 use std::convert::TryFrom;
 
 use arrow::array::{
-    Array, BooleanArray, Float32Array, Float64Array, Int8Array, Int16Array, Int32Array, Int64Array,
-    StringArray, UInt8Array, UInt16Array, UInt32Array, UInt64Array,
+    Array,     BooleanArray, Date32Array, Float32Array, Float64Array, Int8Array, Int16Array, Int32Array,
+    Int64Array, StringArray, UInt8Array, UInt16Array, UInt32Array, UInt64Array,
 };
 use arrow::datatypes::DataType as ArrowDataType;
 use arrow::record_batch::RecordBatch;
@@ -22,7 +22,7 @@ use connectorx::prelude::CXQuery;
 use connectorx::source_router::SourceConn;
 
 use crate::error::{IngestionError, IngestionResult};
-use crate::types::{DataSet, DataType, Field, Schema, Value};
+use crate::types::{parse_iso_date, DataSet, DataType, Field, Schema, Value};
 
 use super::IngestionOptions;
 use super::watermark::{apply_watermark_after_ingest, validate_watermark_config};
@@ -105,6 +105,7 @@ fn infer_schema_from_record_batches_lossy(batches: &[RecordBatch]) -> IngestionR
             | ArrowDataType::UInt32
             | ArrowDataType::UInt64 => DataType::Int64,
             ArrowDataType::Utf8 | ArrowDataType::LargeUtf8 => DataType::Utf8,
+            ArrowDataType::Date32 => DataType::Date,
             // Phase 1: map everything else to Utf8 (stringify at conversion time when possible).
             _ => DataType::Utf8,
         };
@@ -254,6 +255,24 @@ fn arrow_value_to_value(
             } else {
                 // Phase 1: stringify other Arrow array types.
                 Ok(Value::Utf8(format!("{arr:?}")))
+            }
+        }
+        DataType::Date => {
+            if let Some(a) = arr.as_any().downcast_ref::<Date32Array>() {
+                Ok(Value::Date(a.value(row)))
+            } else if let Some(a) = arr.as_any().downcast_ref::<StringArray>() {
+                parse_iso_date(a.value(row).trim())
+                    .map(Value::Date)
+                    .ok_or_else(|| IngestionError::ParseError {
+                        row: row + 1,
+                        column: name.to_string(),
+                        raw: a.value(row).to_string(),
+                        message: "expected date YYYY-MM-DD".to_string(),
+                    })
+            } else {
+                Err(IngestionError::SchemaMismatch {
+                    message: format!("column '{name}' is not a date-compatible Arrow array"),
+                })
             }
         }
     }

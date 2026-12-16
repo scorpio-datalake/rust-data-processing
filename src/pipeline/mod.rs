@@ -71,11 +71,27 @@ use serde::{Deserialize, Serialize};
 
 const REDUCE_SCALAR_COL: &str = "__rust_dp_reduce_scalar";
 
-/// A predicate used by [`DataFrame::filter`].
+/// A predicate used by [`DataFrame::filter`] and [`DataFrame::split_filter`].
+///
+/// Comparison predicates (`Eq`, `Neq`, `Gt`, `Gte`, `Lt`, `Lte`) are the engine's comparison.
+/// [`DataFrame::filter`] keeps the rows where the predicate is true. [`DataFrame::split_filter`]
+/// also returns the other rows, so the caller chooses what to do when the comparison is false.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Predicate {
-    /// Keep rows where `column == value`.
+    /// Keep rows where `column == value`. `Value::Null` matches null cells.
     Eq { column: String, value: Value },
+    /// Keep rows where `column != value`. `Value::Null` matches non-null cells.
+    Neq { column: String, value: Value },
+    /// Keep rows where `column > value`.
+    Gt { column: String, value: Value },
+    /// Keep rows where `column >= value`.
+    Gte { column: String, value: Value },
+    /// Keep rows where `column < value`.
+    Lt { column: String, value: Value },
+    /// Keep rows where `column <= value`.
+    Lte { column: String, value: Value },
+    /// Keep rows where `column` is null. This is the inverse of [`Predicate::NotNull`].
+    IsBlank { column: String },
     /// Keep rows where `column` is not null.
     NotNull { column: String },
     /// Keep rows where `column % modulus == equals` (Int64 only).
@@ -84,6 +100,28 @@ pub enum Predicate {
         modulus: i64,
         equals: i64,
     },
+}
+
+/// Which source row to keep when [`DataFrame::dedupe`] collapses a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DedupeKeep {
+    /// Keep the first row for each key, in the current row order.
+    First,
+    /// Keep the last row for each key, in the current row order.
+    Last,
+}
+
+/// A frame split into rows that matched and rows the caller can hold aside.
+///
+/// `held_aside` keeps the original column values. Nothing in that frame is dropped or rewritten
+/// to null by the operation that produced the split.
+#[derive(Clone)]
+pub struct RowSplit {
+    /// Rows the predicate or parse accepted.
+    pub matched: DataFrame,
+    /// Rows that did not match, unchanged.
+    pub held_aside: DataFrame,
 }
 
 /// Join behavior for [`DataFrame::join`].
@@ -185,24 +223,88 @@ impl DataFrame {
     }
 
     /// Add a filter predicate.
+    ///
+    /// Rows where the predicate is not true are dropped. Use [`Self::split_filter`] when those
+    /// rows must be returned for the caller to hold aside.
     pub fn filter(mut self, predicate: Predicate) -> IngestionResult<Self> {
-        let expr = match predicate {
-            Predicate::Eq { column, value } => match value {
-                Value::Null => col(&column).is_null(),
-                Value::Int64(x) => col(&column).eq(lit(x)),
-                Value::Float64(x) => col(&column).eq(lit(x)),
-                Value::Bool(x) => col(&column).eq(lit(x)),
-                Value::Utf8(s) => col(&column).eq(lit(s)),
-            },
-            Predicate::NotNull { column } => col(&column).is_not_null(),
-            Predicate::ModEqInt64 {
-                column,
-                modulus,
-                equals,
-            } => (col(&column) % lit(modulus)).eq(lit(equals)),
-        };
+        let expr = predicate_to_expr(predicate)?;
         // Planning ops are infallible; errors surface at `collect` time.
         self.lf = self.lf.filter(expr);
+        Ok(self)
+    }
+
+    /// Split rows into those the predicate accepts and those it does not.
+    ///
+    /// A comparison that is false or null (including a null cell compared to a value) lands in
+    /// [`RowSplit::held_aside`]. The caller decides what to do with that frame.
+    pub fn split_filter(self, predicate: Predicate) -> IngestionResult<RowSplit> {
+        let expr = predicate_to_expr(predicate)?.fill_null(lit(false));
+        Ok(RowSplit {
+            matched: Self {
+                lf: self.lf.clone().filter(expr.clone()),
+            },
+            held_aside: Self {
+                lf: self.lf.filter(expr.not()),
+            },
+        })
+    }
+
+    /// Parse `column` with a `strftime` format (for example `%Y-%m-%d`).
+    ///
+    /// `matched` carries that column as [`DataType::Date`]. A value that does not match,
+    /// including null and blank cells, is returned on `held_aside` with the original row.
+    /// Failures are not dropped and are not written back as null dates.
+    pub fn parse_date(self, column: &str, format: &str) -> IngestionResult<RowSplit> {
+        if format.is_empty() {
+            return Err(IngestionError::SchemaMismatch {
+                message: "parse_date requires a format string".to_string(),
+            });
+        }
+        let opts = StrptimeOptions {
+            format: Some(format.into()),
+            strict: false,
+            exact: true,
+            cache: true,
+        };
+        let trimmed = col(column).str().strip_chars(lit(" \t"));
+        let parsed = trimmed.str().to_date(opts);
+        let ok = col(column)
+            .is_not_null()
+            .and(parsed.clone().is_not_null())
+            .fill_null(lit(false));
+        Ok(RowSplit {
+            matched: Self {
+                lf: self
+                    .lf
+                    .clone()
+                    .with_columns([parsed.alias(column)])
+                    .filter(ok.clone()),
+            },
+            held_aside: Self {
+                lf: self.lf.filter(ok.not()),
+            },
+        })
+    }
+
+    /// Keep one row per key. `keys` must be non-empty.
+    ///
+    /// This drops the extra rows. It is a transform, not a validation report.
+    pub fn dedupe(mut self, keys: &[&str], keep: DedupeKeep) -> IngestionResult<Self> {
+        if keys.is_empty() {
+            return Err(IngestionError::SchemaMismatch {
+                message: "dedupe requires at least one key column".to_string(),
+            });
+        }
+        let names: Vec<PlSmallStr> = keys.iter().copied().map(PlSmallStr::from).collect();
+        let subset = Selector::ByName {
+            names: names.into(),
+            strict: true,
+        };
+        let strategy = match keep {
+            DedupeKeep::First => UniqueKeepStrategy::First,
+            DedupeKeep::Last => UniqueKeepStrategy::Last,
+        };
+        self.lf = self.lf.unique_stable(Some(subset), strategy);
         Ok(self)
     }
 
@@ -610,12 +712,62 @@ fn agg_to_expr(agg: &Agg) -> Expr {
     }
 }
 
+fn predicate_to_expr(predicate: Predicate) -> IngestionResult<Expr> {
+    match predicate {
+        Predicate::Eq { column, value } => cmp_expr(&column, value, Cmp::Eq),
+        Predicate::Neq { column, value } => cmp_expr(&column, value, Cmp::Neq),
+        Predicate::Gt { column, value } => cmp_expr(&column, value, Cmp::Gt),
+        Predicate::Gte { column, value } => cmp_expr(&column, value, Cmp::Gte),
+        Predicate::Lt { column, value } => cmp_expr(&column, value, Cmp::Lt),
+        Predicate::Lte { column, value } => cmp_expr(&column, value, Cmp::Lte),
+        Predicate::IsBlank { column } => Ok(col(&column).is_null()),
+        Predicate::NotNull { column } => Ok(col(&column).is_not_null()),
+        Predicate::ModEqInt64 {
+            column,
+            modulus,
+            equals,
+        } => Ok((col(&column) % lit(modulus)).eq(lit(equals))),
+    }
+}
+
+enum Cmp {
+    Eq,
+    Neq,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+}
+
+fn cmp_expr(column: &str, value: Value, op: Cmp) -> IngestionResult<Expr> {
+    let c = col(column);
+    if matches!(value, Value::Null) {
+        return match op {
+            Cmp::Eq => Ok(c.is_null()),
+            Cmp::Neq => Ok(c.is_not_null()),
+            Cmp::Gt | Cmp::Gte | Cmp::Lt | Cmp::Lte => Err(IngestionError::SchemaMismatch {
+                message: "gt, gte, lt, and lte require a non-null value".to_string(),
+            }),
+        };
+    }
+    let lit_expr = value_to_lit_expr(value)?;
+    Ok(match op {
+        Cmp::Eq => c.eq(lit_expr),
+        Cmp::Neq => c.neq(lit_expr),
+        Cmp::Gt => c.gt(lit_expr),
+        Cmp::Gte => c.gt_eq(lit_expr),
+        Cmp::Lt => c.lt(lit_expr),
+        Cmp::Lte => c.lt_eq(lit_expr),
+    })
+}
+
 fn to_polars_dtype(dt: &DataType) -> polars::datatypes::DataType {
     match dt {
         DataType::Int64 => polars::datatypes::DataType::Int64,
         DataType::Float64 => polars::datatypes::DataType::Float64,
         DataType::Bool => polars::datatypes::DataType::Boolean,
         DataType::Utf8 => polars::datatypes::DataType::String,
+        DataType::Date => polars::datatypes::DataType::Date,
     }
 }
 
@@ -628,6 +780,7 @@ fn value_to_lit_expr(value: Value) -> IngestionResult<Expr> {
         Value::Float64(v) => Ok(lit(v)),
         Value::Bool(v) => Ok(lit(v)),
         Value::Utf8(v) => Ok(lit(v)),
+        Value::Date(days) => Ok(lit(days).strict_cast(polars::datatypes::DataType::Date)),
     }
 }
 
@@ -646,6 +799,7 @@ fn anyvalue_to_value(av: AnyValue) -> Value {
         AnyValue::Boolean(v) => Value::Bool(v),
         AnyValue::String(v) => Value::Utf8(v.to_string()),
         AnyValue::StringOwned(v) => Value::Utf8(v.to_string()),
+        AnyValue::Date(days) => Value::Date(days),
         other => Value::Utf8(other.to_string()),
     }
 }

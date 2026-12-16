@@ -198,6 +198,7 @@ These symbols are listed in **`exported_symbols`** and covered by **`FfiExported
 | `rdp_excel_ingest_path_sheet` | Excel sheet ingest (schema inferred in Rust; no schema on the wire) |
 | `rdp_ingest_ordered_paths_json` | Multi-path payload: `paths`, `schema` / `schema_ref`, `options`, `response.mode` (`dataset` \| `parquet_temp` \| `arrow_ipc_temp`) |
 | `rdp_run_pipeline_json` | Declarative pipeline: sources → optional `transform.sql` on `df` → sinks (`parquet_file`, `xml_file`, …) |
+| `rdp_recipe_ops_json` | In-memory `parse_date`, `dedupe`, or `split_filter`. Java: `RdpNativeJson.recipeOps`. Example: `RecipeSurfaceExample` |
 | `rdp_export_parquet_temp` | Small Rust-built sample Parquet in OS temp dir (handoff) |
 | `rdp_export_arrow_ipc_temp` | Temp Arrow IPC file handoff |
 | `rdp_export_polars_parquet_temp` | Temp Parquet via Polars writer |

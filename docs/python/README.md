@@ -34,7 +34,7 @@ Use this as a **tour of the Python API** (the same page is rendered on [GitHub P
 | --- | --- |
 | **File ETL** (CSV, JSON, Parquet, Excel) | [Quick start](#quick-start-library-usage), [JSON / Parquet / Excel](#json-parquet-and-excel), [Ordered paths & directory scans](#ordered-paths-and-directory-scans-incremental-batches) |
 | **Databases** (Python driver vs built-in ConnectorX) | [Database sources: two ways](#database-sources-two-ways), [ConnectorX](#direct-db-ingestion-connectorx-feature-gated) |
-| **SQL & lazy `DataFrame`** | [SQL](#sql-queries-polars-backed-phase-1), [DataFrame pipelines](#dataframe-centric-pipelines-polars-backed-phase-1), [Cookbook](#cookbook-phase-1) |
+| **SQL & lazy `DataFrame`** | [SQL](#sql-queries-polars-backed-phase-1), [DataFrame pipelines](#dataframe-centric-pipelines-polars-backed-phase-1), [Date, dedupe, comparisons](#date-parse-dedupe-and-comparisons), [Cookbook](#cookbook-phase-1) |
 | **Declarative transforms** | [`TransformSpec`](#end-user-transformation-spec-transformspec-phase-1) |
 | **ML / QA** (profile, validate, outliers) | [ML-oriented flow](#ml--training-dataset-prep-phase-1), [Profiling](#profiling-phase-1), [Validation](#validation-phase-1), [Outliers](#outlier-detection-phase-1) |
 | **Phase 2** (JSONL export, privacy, truncation, UTF-8 transforms, median, Delta handoff) | [Phase 2 examples](PHASE2_EXAMPLES.md), [Delta / Iceberg](#delta-lake--apache-iceberg-read-path) |
@@ -144,6 +144,52 @@ out = (
     .collect()
 )
 assert out.row_count() == 2
+```
+
+## Date parse, dedupe, and comparisons
+
+`parse_date` turns one column into dates and returns the rows that did not match. `dedupe` keeps one row per key. `split_filter` compares a column and returns both sides. `ingest_from_path` accepts `header_row_index` (0 is the first row) and `skip_footer_rows`.
+
+```python
+import datetime as dt
+import rust_data_processing as rdp
+
+schema = [
+    {"name": "id", "data_type": "int64"},
+    {"name": "name", "data_type": "utf8"},
+    {"name": "day", "data_type": "utf8"},
+]
+rows = [
+    [1, "Ada", "2020-01-02"],
+    [1, "Grace", "not-a-date"],
+    [2, "Lin", None],
+    [2, "Ken", " 2020-03-04 "],
+]
+frame = rdp.DataFrame.from_dataset(rdp.DataSet(schema, rows))
+
+matched, held = rdp.parse_date(frame, "day", "%Y-%m-%d")
+assert matched.collect().to_rows()[0][2] == dt.date(2020, 1, 2)
+assert held.collect().to_rows()[0][2] == "not-a-date"
+
+kept = rdp.dedupe(frame, ["id"], "first").collect().to_rows()
+assert [row[1] for row in kept] == ["Ada", "Lin"]
+
+above, rest = rdp.split_filter(frame, "id", "gt", 1)
+assert [row[0] for row in above.collect().to_rows()] == [2, 2]
+assert [row[0] for row in rest.collect().to_rows()] == [1, 1]
+```
+
+A titled CSV whose header is the second row, with a footer row skipped:
+
+```python
+ds = rdp.ingest_from_path(
+    "titled.csv",
+    [
+        {"name": "id", "data_type": "int64"},
+        {"name": "name", "data_type": "utf8"},
+    ],
+    {"header_row_index": 1, "skip_footer_rows": 1},
+)
 ```
 
 ## SQL queries (Polars-backed) (Phase 1)

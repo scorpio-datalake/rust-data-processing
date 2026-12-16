@@ -11,6 +11,7 @@
     "rdp_ingest_json_path",
     "rdp_ingest_ordered_paths_json",
     "rdp_run_pipeline_json",
+    "rdp_recipe_ops_json",
     "rdp_ingest_parquet_path",
     "rdp_ingest_xml_path",
     "rdp_kafka_elt_load_records_json",

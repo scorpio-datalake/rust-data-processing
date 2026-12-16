@@ -157,7 +157,7 @@ Class-level Javadoc in each `.java` file explains **why** that sketch exists, **
 
 ## Example catalog {#example-catalog}
 
-All **37** classes in [`docs/java/examples/`](examples/):
+All **39** classes in [`docs/java/examples/`](examples/):
 
 ### Pipelines, SQL, and multi-format ETL
 
@@ -169,6 +169,7 @@ All **37** classes in [`docs/java/examples/`](examples/):
 | [`SqlJoinPipelineExample.java`](examples/SqlJoinPipelineExample.java) | JOIN-only tour via `rdp_parity_sql_suite_mirror` | `rdp_parity_sql_suite_mirror` | `sql_parity` (parity data) |
 | [`GroupByAggregatesExample.java`](examples/GroupByAggregatesExample.java) | `GROUP BY` / `HAVING` via SQL suite parity | `rdp_parity_sql_suite_mirror` | parity |
 | [`CookbookTransformsExample.java`](examples/CookbookTransformsExample.java) | Rename / cast / fill_null mapping spec | `rdp_parity_mapping_spec_mirror` | parity |
+| [`RecipeSurfaceExample.java`](examples/RecipeSurfaceExample.java) | Date parse, dedupe, comparison split, CSV header index and footer skip | `rdp_recipe_ops_json`, `rdp_ingest_csv_path` | `recipe_surface` |
 | [`ProcessingReduceExample.java`](examples/ProcessingReduceExample.java) | Filter / map / reduce row-wise API | `rdp_parity_processing` | parity |
 | [`ProfilingExample.java`](examples/ProfilingExample.java) | Dataset profiling JSON report | `rdp_parity_profiling` | parity |
 | [`OutlierDetectionExample.java`](examples/OutlierDetectionExample.java) | IQR outlier detection summary | `rdp_parity_outliers` | parity |

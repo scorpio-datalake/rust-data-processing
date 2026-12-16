@@ -35,6 +35,7 @@ pub(crate) fn infer_schema_from_dataframe(df: &DataFrame) -> IngestionResult<Sch
             P::Float32 | P::Float64 => DataType::Float64,
             P::Boolean => DataType::Bool,
             P::String => DataType::Utf8,
+            P::Date => DataType::Date,
             other => {
                 return Err(IngestionError::SchemaMismatch {
                     message: format!("unsupported polars dtype for output schema: {other}"),
@@ -69,6 +70,7 @@ pub(crate) fn infer_schema_from_dataframe_lossy(df: &DataFrame) -> IngestionResu
             P::Float32 | P::Float64 => DataType::Float64,
             P::Boolean => DataType::Bool,
             P::String => DataType::Utf8,
+            P::Date => DataType::Date,
             _ => DataType::Utf8,
         };
         fields.push(crate::types::Field::new(s.name().to_string(), dt));
@@ -157,6 +159,27 @@ pub(crate) fn dataset_to_dataframe(ds: &DataSet) -> IngestionResult<DataFrame> {
                 }
                 cols.push(Series::new((&field.name).into(), v).into());
             }
+            DataType::Date => {
+                let mut v: Vec<Option<i32>> = Vec::with_capacity(nrows);
+                for (row_idx0, row) in ds.rows.iter().enumerate() {
+                    match row.get(col_idx) {
+                        Some(Value::Null) | None => v.push(None),
+                        Some(Value::Date(x)) => v.push(Some(*x)),
+                        Some(other) => {
+                            return Err(IngestionError::ParseError {
+                                row: row_idx0 + 1,
+                                column: field.name.clone(),
+                                raw: format!("{other:?}"),
+                                message: "value does not match schema type Date".to_string(),
+                            });
+                        }
+                    }
+                }
+                let series = Series::new((&field.name).into(), v)
+                    .cast(&polars::datatypes::DataType::Date)
+                    .map_err(|e| polars_error_to_ingestion("failed to cast date column", e))?;
+                cols.push(series.into());
+            }
         }
     }
 
@@ -193,6 +216,7 @@ pub(crate) fn dataframe_to_dataset(
             DataType::Float64 => polars::datatypes::DataType::Float64,
             DataType::Bool => polars::datatypes::DataType::Boolean,
             DataType::Utf8 => polars::datatypes::DataType::String,
+            DataType::Date => polars::datatypes::DataType::Date,
         };
 
         let casted = s.cast(&target).map_err(|e| IngestionError::ParseError {
@@ -225,6 +249,7 @@ pub(crate) fn dataframe_to_dataset(
                 (DataType::Bool, AnyValue::Boolean(v)) => Value::Bool(v),
                 (DataType::Utf8, AnyValue::String(v)) => Value::Utf8(v.to_string()),
                 (DataType::Utf8, AnyValue::StringOwned(v)) => Value::Utf8(v.to_string()),
+                (DataType::Date, AnyValue::Date(v)) => Value::Date(v),
                 (dt, other) => {
                     return Err(IngestionError::ParseError {
                         row: user_row,

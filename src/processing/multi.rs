@@ -74,6 +74,7 @@ fn cmp_non_null_values(a: &Value, b: &Value) -> Option<Ordering> {
         (Value::Float64(x), Value::Float64(y)) => Some(x.total_cmp(y)),
         (Value::Utf8(x), Value::Utf8(y)) => Some(x.cmp(y)),
         (Value::Bool(x), Value::Bool(y)) => Some(x.cmp(y)),
+        (Value::Date(x), Value::Date(y)) => Some(x.cmp(y)),
         _ => None,
     }
 }
@@ -133,6 +134,7 @@ fn freq_bucket_key(v: &Value) -> Option<String> {
         Value::Float64(x) => Some(format!("f:{}", x.to_bits())),
         Value::Bool(b) => Some(format!("b:{b}")),
         Value::Utf8(s) => Some(format!("s:{s}")),
+        Value::Date(days) => Some(format!("d:{days}")),
     }
 }
 
@@ -143,6 +145,7 @@ fn value_sort_key(v: &Value) -> String {
         Value::Float64(x) => format!("f:{:020}", x.to_bits()),
         Value::Bool(b) => format!("b:{b}"),
         Value::Utf8(s) => format!("s:{s}"),
+        Value::Date(days) => format!("d:{days:010}"),
     }
 }
 

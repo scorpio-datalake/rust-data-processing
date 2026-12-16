@@ -3,7 +3,7 @@ use std::path::Path;
 use calamine::{Data, Reader, open_workbook_auto};
 
 use crate::error::{IngestionError, IngestionResult};
-use crate::types::{DataSet, DataType, Schema, Value};
+use crate::types::{parse_iso_date, DataSet, DataType, Schema, Value, ymd_to_unix_days};
 
 /// Ingest an Excel document (`.xlsx`, `.xls`, `.ods`, etc.) into an in-memory `DataSet`.
 ///
@@ -17,8 +17,29 @@ pub fn ingest_excel_from_path(
     sheet_name: Option<&str>,
     schema: &Schema,
 ) -> IngestionResult<DataSet> {
+    ingest_excel_from_path_with_layout(path, sheet_name, schema, None, 0)
+}
+
+/// Like [`ingest_excel_from_path`], with an explicit header row and footer skip.
+///
+/// `header_row_index == None` keeps the first non-empty row as the header.
+/// `Some(0)` is the first row of the sheet. `skip_footer_rows` drops that many data rows
+/// from the end of the sheet before cells are parsed. Named-sheet selection is unchanged.
+pub fn ingest_excel_from_path_with_layout(
+    path: impl AsRef<Path>,
+    sheet_name: Option<&str>,
+    schema: &Schema,
+    header_row_index: Option<usize>,
+    skip_footer_rows: usize,
+) -> IngestionResult<DataSet> {
     let sheets: Option<Vec<&str>> = sheet_name.map(|s| vec![s]);
-    ingest_excel_workbook_from_path(path, sheets.as_deref(), schema)
+    ingest_excel_workbook_from_path_with_layout(
+        path,
+        sheets.as_deref(),
+        schema,
+        header_row_index,
+        skip_footer_rows,
+    )
 }
 
 /// Ingest multiple sheets from an Excel workbook and concatenate all rows into one `DataSet`.
@@ -31,6 +52,17 @@ pub fn ingest_excel_workbook_from_path(
     path: impl AsRef<Path>,
     sheet_names: Option<&[&str]>,
     schema: &Schema,
+) -> IngestionResult<DataSet> {
+    ingest_excel_workbook_from_path_with_layout(path, sheet_names, schema, None, 0)
+}
+
+/// Like [`ingest_excel_workbook_from_path`], applying the header index and footer skip on each sheet.
+pub fn ingest_excel_workbook_from_path_with_layout(
+    path: impl AsRef<Path>,
+    sheet_names: Option<&[&str]>,
+    schema: &Schema,
+    header_row_index: Option<usize>,
+    skip_footer_rows: usize,
 ) -> IngestionResult<DataSet> {
     let mut workbook = open_workbook_auto(path)?;
 
@@ -47,7 +79,13 @@ pub fn ingest_excel_workbook_from_path(
     let mut all_rows: Vec<Vec<Value>> = Vec::new();
     for sheet in sheets {
         let range = workbook.worksheet_range(&sheet)?;
-        let mut sheet_rows = ingest_sheet_range(&sheet, &range, schema)?;
+        let mut sheet_rows = ingest_sheet_range(
+            &sheet,
+            &range,
+            schema,
+            header_row_index,
+            skip_footer_rows,
+        )?;
         all_rows.append(&mut sheet_rows);
     }
 
@@ -64,8 +102,23 @@ pub fn infer_excel_schema_from_path(
     path: impl AsRef<Path>,
     sheet_name: Option<&str>,
 ) -> IngestionResult<Schema> {
+    infer_excel_schema_from_path_with_layout(path, sheet_name, None, 0)
+}
+
+/// Like [`infer_excel_schema_from_path`], using the same header row and footer skip as ingest.
+pub fn infer_excel_schema_from_path_with_layout(
+    path: impl AsRef<Path>,
+    sheet_name: Option<&str>,
+    header_row_index: Option<usize>,
+    skip_footer_rows: usize,
+) -> IngestionResult<Schema> {
     let sheets: Option<Vec<&str>> = sheet_name.map(|s| vec![s]);
-    infer_excel_schema_workbook_from_path(path, sheets.as_deref())
+    infer_excel_schema_workbook_from_path_with_layout(
+        path,
+        sheets.as_deref(),
+        header_row_index,
+        skip_footer_rows,
+    )
 }
 
 /// Infer a schema from multiple sheets of a workbook.
@@ -74,6 +127,16 @@ pub fn infer_excel_schema_from_path(
 pub fn infer_excel_schema_workbook_from_path(
     path: impl AsRef<Path>,
     sheet_names: Option<&[&str]>,
+) -> IngestionResult<Schema> {
+    infer_excel_schema_workbook_from_path_with_layout(path, sheet_names, None, 0)
+}
+
+/// Like [`infer_excel_schema_workbook_from_path`], using the same header row and footer skip as ingest.
+pub fn infer_excel_schema_workbook_from_path_with_layout(
+    path: impl AsRef<Path>,
+    sheet_names: Option<&[&str]>,
+    header_row_index: Option<usize>,
+    skip_footer_rows: usize,
 ) -> IngestionResult<Schema> {
     let mut workbook = open_workbook_auto(path)?;
 
@@ -90,16 +153,22 @@ pub fn infer_excel_schema_workbook_from_path(
     // Infer from the first selected sheet only (header schema assumed consistent).
     let sheet = &sheets[0];
     let range = workbook.worksheet_range(sheet)?;
-    infer_schema_from_sheet_range(sheet, &range).map_err(|e| wrap_schema_err_with_sheet(sheet, e))
+    infer_schema_from_sheet_range(sheet, &range, header_row_index, skip_footer_rows)
+        .map_err(|e| wrap_schema_err_with_sheet(sheet, e))
 }
 
 fn ingest_sheet_range(
     sheet: &str,
     range: &calamine::Range<Data>,
     schema: &Schema,
+    header_row_index: Option<usize>,
+    skip_footer_rows: usize,
 ) -> IngestionResult<Vec<Vec<Value>>> {
-    let (header_row_idx, col_idxs, header_cells) =
-        build_header_projection(range, schema).map_err(|e| wrap_schema_err_with_sheet(sheet, e))?;
+    let (header_row_idx, col_idxs, header_cells) = match header_row_index {
+        None => build_header_projection(range, schema),
+        Some(idx) => header_projection_at(range, schema, idx),
+    }
+    .map_err(|e| wrap_schema_err_with_sheet(sheet, e))?;
 
     let mut rows: Vec<Vec<Value>> = Vec::new();
     for (idx0, row) in range.rows().enumerate() {
@@ -121,22 +190,52 @@ fn ingest_sheet_range(
 
     // Use header_cells only to avoid unused warning in some feature builds.
     let _ = header_cells;
+    if skip_footer_rows > rows.len() {
+        return Err(wrap_schema_err_with_sheet(
+            sheet,
+            IngestionError::SchemaMismatch {
+                message: format!(
+                    "skip_footer_rows ({skip_footer_rows}) exceeds data row count ({})",
+                    rows.len()
+                ),
+            },
+        ));
+    }
+    let keep = rows.len() - skip_footer_rows;
+    rows.truncate(keep);
     Ok(rows)
 }
 
 fn infer_schema_from_sheet_range(
     sheet: &str,
     range: &calamine::Range<Data>,
+    header_row_index: Option<usize>,
+    skip_footer_rows: usize,
 ) -> IngestionResult<Schema> {
-    let (header_row_idx, header_cells) = find_header_row(range)?;
+    let (header_row_idx, header_cells) = match header_row_index {
+        None => find_header_row(range)?,
+        Some(idx) => header_cells_at(range, idx)?,
+    };
 
     // Initialize per-column inference state.
     let mut states: Vec<InferState> = vec![InferState::Unknown; header_cells.len()];
 
-    for (idx0, row) in range.rows().enumerate() {
-        if idx0 <= header_row_idx {
-            continue;
-        }
+    let data_rows: Vec<_> = range
+        .rows()
+        .enumerate()
+        .filter(|(idx0, _)| *idx0 > header_row_idx)
+        .map(|(_, row)| row)
+        .collect();
+    if skip_footer_rows > data_rows.len() {
+        return Err(IngestionError::SchemaMismatch {
+            message: format!(
+                "skip_footer_rows ({skip_footer_rows}) exceeds data row count ({})",
+                data_rows.len()
+            ),
+        });
+    }
+    let keep = data_rows.len() - skip_footer_rows;
+    for row in data_rows.into_iter().take(keep) {
         for (col_idx, cell) in row.iter().enumerate() {
             if col_idx >= states.len() {
                 break;
@@ -279,6 +378,45 @@ fn build_header_projection(
     Ok((header_row_idx, col_idxs, header_cells))
 }
 
+fn header_cells_at(
+    range: &calamine::Range<Data>,
+    header_row_index: usize,
+) -> IngestionResult<(usize, Vec<String>)> {
+    let row = range.rows().nth(header_row_index).ok_or_else(|| {
+        IngestionError::SchemaMismatch {
+            message: format!(
+                "header_row_index {header_row_index} is past the end of the sheet ({} row(s))",
+                range.rows().count()
+            ),
+        }
+    })?;
+    let header_cells = row.iter().map(cell_to_header_string).collect();
+    Ok((header_row_index, header_cells))
+}
+
+fn header_projection_at(
+    range: &calamine::Range<Data>,
+    schema: &Schema,
+    header_row_index: usize,
+) -> IngestionResult<(usize, Vec<usize>, Vec<String>)> {
+    let (header_row_idx, header_cells) = header_cells_at(range, header_row_index)?;
+    let mut col_idxs: Vec<usize> = Vec::with_capacity(schema.fields.len());
+    for f in &schema.fields {
+        match header_cells.iter().position(|h| h.trim() == f.name) {
+            Some(idx) => col_idxs.push(idx),
+            None => {
+                return Err(IngestionError::SchemaMismatch {
+                    message: format!(
+                        "missing required column '{}'. headers={:?}",
+                        f.name, header_cells
+                    ),
+                });
+            }
+        }
+    }
+    Ok((header_row_idx, col_idxs, header_cells))
+}
+
 fn cell_to_header_string(c: &Data) -> String {
     match c {
         Data::String(s) => s.clone(),
@@ -314,7 +452,67 @@ fn convert_cell(
         DataType::Bool => parse_bool_cell(row, column, c).map(Value::Bool),
         DataType::Int64 => parse_i64_cell(row, column, c).map(Value::Int64),
         DataType::Float64 => parse_f64_cell(row, column, c).map(Value::Float64),
+        DataType::Date => parse_date_cell(row, column, c),
     }
+}
+
+fn parse_date_cell(row: usize, column: &str, c: &Data) -> IngestionResult<Value> {
+    let days = match c {
+        Data::DateTime(dt) => {
+            let (year, month, day, _, _, _, _) = dt.to_ymd_hms_milli();
+            ymd_to_unix_days(year as i32, month as u32, day as u32).ok_or_else(|| {
+                IngestionError::ParseError {
+                    row,
+                    column: column.to_string(),
+                    raw: c.to_string(),
+                    message: "excel datetime is outside the date range".to_string(),
+                }
+            })?
+        }
+        Data::DateTimeIso(s) | Data::String(s) => {
+            let date = s.trim().split('T').next().unwrap_or(s.trim());
+            parse_iso_date(date).ok_or_else(|| IngestionError::ParseError {
+                row,
+                column: column.to_string(),
+                raw: s.clone(),
+                message: "expected date YYYY-MM-DD".to_string(),
+            })?
+        }
+        Data::Int(i) => excel_serial_to_unix_days(*i as f64).ok_or_else(|| {
+            IngestionError::ParseError {
+                row,
+                column: column.to_string(),
+                raw: i.to_string(),
+                message: "excel serial is outside the date range".to_string(),
+            }
+        })?,
+        Data::Float(f) => excel_serial_to_unix_days(*f).ok_or_else(|| {
+            IngestionError::ParseError {
+                row,
+                column: column.to_string(),
+                raw: f.to_string(),
+                message: "excel serial is outside the date range".to_string(),
+            }
+        })?,
+        _ => {
+            return Err(IngestionError::ParseError {
+                row,
+                column: column.to_string(),
+                raw: c.to_string(),
+                message: "expected date".to_string(),
+            });
+        }
+    };
+    Ok(Value::Date(days))
+}
+
+fn excel_serial_to_unix_days(serial: f64) -> Option<i32> {
+    if !serial.is_finite() {
+        return None;
+    }
+    // Excel's day 0 is 1899-12-30 (the 1900 leap-year bug included).
+    let days = serial.floor() as i64 - 25569;
+    i32::try_from(days).ok()
 }
 
 fn cell_to_string(c: &Data) -> String {

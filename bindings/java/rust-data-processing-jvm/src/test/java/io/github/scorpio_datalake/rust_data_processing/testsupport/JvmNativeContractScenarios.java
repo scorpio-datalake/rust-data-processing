@@ -1084,6 +1084,72 @@ public final class JvmNativeContractScenarios {
     assertEquals(2, inter.getJSONObject("dataset").getJSONArray("rows").length());
   }
 
+  /**
+   * Doc: {@code RecipeSurfaceExample.java}. Date parse, dedupe, comparison split, and CSV header /
+   * footer ingest.
+   */
+  public static void runRecipeSurfaceContract(Linker linker, SymbolLookup lookup, Arena arena)
+      throws Throwable {
+    Path fixtures =
+        RdpJvmSysTestSupport.resolveTestsFixturesDir()
+            .orElseThrow(() -> new IllegalStateException("tests/fixtures not found"));
+    Path bundle = fixtures.resolve("recipe_surface");
+    Assumptions.assumeTrue(
+        Files.isRegularFile(bundle.resolve("parse_date.payload.json")),
+        "tests/fixtures/recipe_surface missing");
+
+    JSONObject parsed =
+        RdpNativeJson.recipeOps(
+            linker, lookup, arena, Files.readString(bundle.resolve("parse_date.payload.json")));
+    PytestMirrorAssertions.assertEnvelopeOk(parsed);
+    JSONObject parsedInter = parsed.getJSONObject("interchange");
+    assertEquals("recipe_parse_date", parsedInter.getString("kind"));
+    assertEquals(2, parsedInter.getJSONObject("matched").getJSONArray("rows").length());
+    assertEquals(2, parsedInter.getJSONObject("held_aside").getJSONArray("rows").length());
+    assertTrue(
+        parsedInter
+            .getJSONObject("matched")
+            .getJSONArray("rows")
+            .getJSONArray(0)
+            .getJSONObject(2)
+            .has("Date"));
+
+    JSONObject deduped =
+        RdpNativeJson.recipeOps(
+            linker, lookup, arena, Files.readString(bundle.resolve("dedupe.payload.json")));
+    PytestMirrorAssertions.assertEnvelopeOk(deduped);
+    JSONArray kept = deduped.getJSONObject("interchange").getJSONObject("matched").getJSONArray("rows");
+    assertEquals(2, kept.length());
+    assertEquals("Ada", kept.getJSONArray(0).getJSONObject(1).getString("Utf8"));
+    assertEquals("Lin", kept.getJSONArray(1).getJSONObject(1).getString("Utf8"));
+
+    JSONObject compared =
+        RdpNativeJson.recipeOps(
+            linker, lookup, arena, Files.readString(bundle.resolve("split_filter.payload.json")));
+    PytestMirrorAssertions.assertEnvelopeOk(compared);
+    JSONArray gt =
+        compared.getJSONObject("interchange").getJSONObject("matched").getJSONArray("rows");
+    assertEquals(2, gt.length());
+    assertEquals(2, gt.getJSONArray(0).getJSONObject(0).getLong("Int64"));
+
+    String schema = Files.readString(bundle.resolve("schemas/layout.schema.json"));
+    String options = Files.readString(bundle.resolve("payloads/layout.options.json"));
+    JSONObject ingested =
+        RdpNativeJson.invokeIngestCsvPath(
+            linker,
+            lookup,
+            arena,
+            bundle.resolve("layout.csv").toAbsolutePath().toString(),
+            schema,
+            options);
+    PytestMirrorAssertions.assertEnvelopeOk(ingested);
+    JSONArray rows =
+        ingested.getJSONObject("interchange").getJSONObject("dataset").getJSONArray("rows");
+    assertEquals(2, rows.length());
+    assertEquals("Ada", rows.getJSONArray(0).getJSONObject(1).getString("Utf8"));
+    assertEquals("Grace", rows.getJSONArray(1).getJSONObject(1).getString("Utf8"));
+  }
+
   private static void deleteTree(Path root) throws Exception {
     try (var walk = Files.walk(root)) {
       for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {

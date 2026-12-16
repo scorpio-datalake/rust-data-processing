@@ -10,7 +10,7 @@ use std::fs::File;
 use std::path::Path;
 
 use crate::error::{IngestionError, IngestionResult};
-use crate::types::{DataSet, DataType, Schema, Value};
+use crate::types::{parse_iso_date, DataSet, DataType, Schema, Value};
 
 use polars::prelude::*;
 
@@ -233,5 +233,15 @@ fn convert_json_value(
                     message: "expected number".to_string(),
                 })
         }
+        DataType::Date => v
+            .as_str()
+            .and_then(parse_iso_date)
+            .map(Value::Date)
+            .ok_or_else(|| IngestionError::ParseError {
+                row,
+                column: column.to_string(),
+                raw: v.to_string(),
+                message: "expected date YYYY-MM-DD".to_string(),
+            }),
     }
 }

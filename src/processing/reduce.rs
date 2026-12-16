@@ -232,6 +232,15 @@ fn reduce_count_distinct_non_null(
             }
             set.len() as i64
         }
+        DataType::Date => {
+            let mut set = HashSet::new();
+            for row in &dataset.rows {
+                if let Some(Value::Date(v)) = row.get(idx) {
+                    set.insert(*v);
+                }
+            }
+            set.len() as i64
+        }
         DataType::Utf8 => {
             let mut set = HashSet::new();
             for row in &dataset.rows {

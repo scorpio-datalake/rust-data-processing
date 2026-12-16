@@ -91,6 +91,13 @@ pub struct IngestionOptions {
     /// After ingest (and watermark filter), keep at most this many rows from the start of the
     /// dataset. **`None`** = no limit. Pipeline `sources.options.max_rows` maps here.
     pub max_rows: Option<usize>,
+    /// 0-based index of the header row for CSV and Excel. `None` keeps the format default:
+    /// CSV uses row 0, and Excel uses the first non-empty row. `Some(0)` is the first row.
+    /// Ignored for formats that have no header row; a `Some` value on those formats is an error.
+    pub header_row_index: Option<usize>,
+    /// Data rows to drop from the end of each file (or each Excel sheet) before typed parsing
+    /// for CSV and Excel, and after reading for other formats. `0` drops nothing.
+    pub skip_footer_rows: usize,
 }
 
 impl fmt::Debug for IngestionOptions {
@@ -103,6 +110,8 @@ impl fmt::Debug for IngestionOptions {
             .field("watermark_column", &self.watermark_column)
             .field("watermark_exclusive_above", &self.watermark_exclusive_above)
             .field("max_rows", &self.max_rows)
+            .field("header_row_index", &self.header_row_index)
+            .field("skip_footer_rows", &self.skip_footer_rows)
             .finish()
     }
 }
@@ -117,6 +126,8 @@ impl Default for IngestionOptions {
             watermark_column: None,
             watermark_exclusive_above: None,
             max_rows: None,
+            header_row_index: None,
+            skip_footer_rows: 0,
         }
     }
 }
@@ -328,15 +339,30 @@ pub fn ingest_from_path(
         format: fmt,
     };
 
-    let result = match fmt {
-        IngestionFormat::Csv => csv::ingest_csv_from_path(path, schema),
-        IngestionFormat::Json => json::ingest_json_from_path(path, schema),
-        IngestionFormat::Parquet => parquet::ingest_parquet_from_path(path, schema),
-        IngestionFormat::Excel => {
-            ingest_excel_dispatch(path, schema, &options.excel_sheet_selection)
+    let result = (|| {
+        if options.header_row_index.is_some()
+            && !matches!(fmt, IngestionFormat::Csv | IngestionFormat::Excel)
+        {
+            return Err(IngestionError::SchemaMismatch {
+                message: "header_row_index applies to CSV and Excel ingest only".to_string(),
+            });
         }
-        IngestionFormat::Xml => xml::ingest_xml_from_path(path, schema),
-    };
+        match fmt {
+            IngestionFormat::Csv => csv::ingest_csv_from_path_with_layout(
+                path,
+                schema,
+                options.header_row_index,
+                options.skip_footer_rows,
+            ),
+            IngestionFormat::Json => json::ingest_json_from_path(path, schema)
+                .and_then(|ds| apply_skip_footer(ds, options.skip_footer_rows)),
+            IngestionFormat::Parquet => parquet::ingest_parquet_from_path(path, schema)
+                .and_then(|ds| apply_skip_footer(ds, options.skip_footer_rows)),
+            IngestionFormat::Excel => ingest_excel_dispatch(path, schema, options),
+            IngestionFormat::Xml => xml::ingest_xml_from_path(path, schema)
+                .and_then(|ds| apply_skip_footer(ds, options.skip_footer_rows)),
+        }
+    })();
 
     let result = result
         .and_then(|ds| apply_watermark_after_ingest(ds, schema, options))
@@ -452,13 +478,23 @@ pub fn infer_schema_from_path(
 
     match fmt {
         IngestionFormat::Csv => {
-            let df = LazyCsvReader::new(path.to_string_lossy().as_ref().into())
-                .with_has_header(true)
-                .finish()
-                .map_err(|e| polars_error_to_ingestion("failed to read csv with polars", e))?
-                .collect()
-                .map_err(|e| polars_error_to_ingestion("failed to collect csv with polars", e))?;
-            infer_schema_from_dataframe_lossy(&df)
+            if options.header_row_index.unwrap_or(0) == 0 && options.skip_footer_rows == 0 {
+                let df = LazyCsvReader::new(path.to_string_lossy().as_ref().into())
+                    .with_has_header(true)
+                    .finish()
+                    .map_err(|e| polars_error_to_ingestion("failed to read csv with polars", e))?
+                    .collect()
+                    .map_err(|e| {
+                        polars_error_to_ingestion("failed to collect csv with polars", e)
+                    })?;
+                infer_schema_from_dataframe_lossy(&df)
+            } else {
+                csv::infer_csv_schema_with_layout(
+                    path,
+                    options.header_row_index,
+                    options.skip_footer_rows,
+                )
+            }
         }
         IngestionFormat::Json => {
             use std::fs::File;
@@ -487,7 +523,7 @@ pub fn infer_schema_from_path(
             .map_err(|e| polars_error_to_ingestion("failed to collect parquet with polars", e))?;
             infer_schema_from_dataframe_lossy(&df)
         }
-        IngestionFormat::Excel => infer_excel_schema_dispatch(path, &options.excel_sheet_selection),
+        IngestionFormat::Excel => infer_excel_schema_dispatch(path, options),
         IngestionFormat::Xml => Err(IngestionError::SchemaMismatch {
             message: "infer_schema_from_path is not supported for XML; provide an explicit Schema"
                 .to_string(),
@@ -563,36 +599,81 @@ fn infer_format_from_path(path: &Path) -> IngestionResult<IngestionFormat> {
     })
 }
 
+fn apply_skip_footer(mut ds: DataSet, skip_footer_rows: usize) -> IngestionResult<DataSet> {
+    if skip_footer_rows == 0 {
+        return Ok(ds);
+    }
+    if skip_footer_rows > ds.rows.len() {
+        return Err(IngestionError::SchemaMismatch {
+            message: format!(
+                "skip_footer_rows ({skip_footer_rows}) exceeds data row count ({})",
+                ds.rows.len()
+            ),
+        });
+    }
+    let keep = ds.rows.len() - skip_footer_rows;
+    ds.rows.truncate(keep);
+    Ok(ds)
+}
+
 fn ingest_excel_dispatch(
     path: &Path,
     schema: &Schema,
-    sel: &ExcelSheetSelection,
+    options: &IngestionOptions,
 ) -> IngestionResult<DataSet> {
-    match sel {
-        ExcelSheetSelection::First => excel::ingest_excel_from_path(path, None, schema),
-        ExcelSheetSelection::Sheet(name) => {
-            excel::ingest_excel_from_path(path, Some(name.as_str()), schema)
+    let header = options.header_row_index;
+    let footer = options.skip_footer_rows;
+    match &options.excel_sheet_selection {
+        ExcelSheetSelection::First => {
+            excel::ingest_excel_from_path_with_layout(path, None, schema, header, footer)
         }
+        ExcelSheetSelection::Sheet(name) => excel::ingest_excel_from_path_with_layout(
+            path,
+            Some(name.as_str()),
+            schema,
+            header,
+            footer,
+        ),
         ExcelSheetSelection::AllSheets => {
-            excel::ingest_excel_workbook_from_path(path, None, schema)
+            excel::ingest_excel_workbook_from_path_with_layout(path, None, schema, header, footer)
         }
         ExcelSheetSelection::Sheets(names) => {
             let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-            excel::ingest_excel_workbook_from_path(path, Some(refs.as_slice()), schema)
+            excel::ingest_excel_workbook_from_path_with_layout(
+                path,
+                Some(refs.as_slice()),
+                schema,
+                header,
+                footer,
+            )
         }
     }
 }
 
-fn infer_excel_schema_dispatch(path: &Path, sel: &ExcelSheetSelection) -> IngestionResult<Schema> {
-    match sel {
-        ExcelSheetSelection::First => excel::infer_excel_schema_from_path(path, None),
-        ExcelSheetSelection::Sheet(name) => {
-            excel::infer_excel_schema_from_path(path, Some(name.as_str()))
+fn infer_excel_schema_dispatch(path: &Path, options: &IngestionOptions) -> IngestionResult<Schema> {
+    let header = options.header_row_index;
+    let footer = options.skip_footer_rows;
+    match &options.excel_sheet_selection {
+        ExcelSheetSelection::First => {
+            excel::infer_excel_schema_from_path_with_layout(path, None, header, footer)
         }
-        ExcelSheetSelection::AllSheets => excel::infer_excel_schema_workbook_from_path(path, None),
+        ExcelSheetSelection::Sheet(name) => excel::infer_excel_schema_from_path_with_layout(
+            path,
+            Some(name.as_str()),
+            header,
+            footer,
+        ),
+        ExcelSheetSelection::AllSheets => {
+            excel::infer_excel_schema_workbook_from_path_with_layout(path, None, header, footer)
+        }
         ExcelSheetSelection::Sheets(names) => {
             let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-            excel::infer_excel_schema_workbook_from_path(path, Some(refs.as_slice()))
+            excel::infer_excel_schema_workbook_from_path_with_layout(
+                path,
+                Some(refs.as_slice()),
+                header,
+                footer,
+            )
         }
     }
 }
