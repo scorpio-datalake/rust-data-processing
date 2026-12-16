@@ -266,22 +266,30 @@ impl DataFrame {
             exact: true,
             cache: true,
         };
+        // Parse into a new column. Replacing `column` in the same plan makes Polars apply
+        // the string parse to the date series (`expected String, got date`).
+        let parsed_name = "__rdp_parsed_date";
         let trimmed = col(column).str().strip_chars(lit(" \t"));
         let parsed = trimmed.str().to_date(opts);
+        let staged = self.lf.with_columns([parsed.alias(parsed_name)]);
         let ok = col(column)
             .is_not_null()
-            .and(parsed.clone().is_not_null())
+            .and(col(parsed_name).is_not_null())
             .fill_null(lit(false));
+        let drop_helper = Selector::ByName {
+            names: [PlSmallStr::from(parsed_name)].into(),
+            strict: true,
+        };
         Ok(RowSplit {
             matched: Self {
-                lf: self
-                    .lf
+                lf: staged
                     .clone()
-                    .with_columns([parsed.alias(column)])
-                    .filter(ok.clone()),
+                    .filter(ok.clone())
+                    .with_columns([col(parsed_name).alias(column)])
+                    .drop(drop_helper.clone()),
             },
             held_aside: Self {
-                lf: self.lf.filter(ok.not()),
+                lf: staged.filter(ok.not()).drop(drop_helper),
             },
         })
     }

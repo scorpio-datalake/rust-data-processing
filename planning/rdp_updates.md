@@ -11,8 +11,6 @@ Add these four, on the Python API, so a recipe can name them.
 
 
 
-
-
 cargo test --locked --manifest-path bindings/jvm-sys/Cargo.toml --features link-main recipe_ops
 pytest python-wrapper/tests/test_recipe_surface.py
 
