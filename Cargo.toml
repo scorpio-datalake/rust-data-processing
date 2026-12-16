@@ -14,6 +14,7 @@ exclude = [
     "bindings/",
     "spikes/",
     "Planning/",
+    "planning/",
     "python-wrapper/",
     "docs/python/",
     "docs/landing/",

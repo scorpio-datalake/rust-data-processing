@@ -89,22 +89,25 @@ fn read_csv_table(
             ),
         });
     }
-    let data_end = all.len().checked_sub(skip_footer_rows).ok_or_else(|| {
-        IngestionError::SchemaMismatch {
-            message: format!(
-                "skip_footer_rows ({skip_footer_rows}) exceeds file row count ({})",
-                all.len()
-            ),
-        }
-    })?;
-    if data_end < header_row_index + 1 && skip_footer_rows > 0 {
-        let data_rows = all.len().saturating_sub(header_row_index + 1);
+    // Rows after the header. A header on the final row has none, whether or not
+    // footer rows are skipped. `header_row_index >= all.len()` is already rejected.
+    let data_rows = all.len() - header_row_index - 1;
+    if skip_footer_rows > data_rows {
         return Err(IngestionError::SchemaMismatch {
             message: format!(
                 "skip_footer_rows ({skip_footer_rows}) exceeds data row count ({data_rows})"
             ),
         });
     }
+    if data_rows == 0 {
+        return Err(IngestionError::SchemaMismatch {
+            message: format!(
+                "header_row_index {header_row_index} is the last row of the file ({} row(s)); no data rows",
+                all.len()
+            ),
+        });
+    }
+    let data_end = all.len() - skip_footer_rows;
     let headers = all[header_row_index].clone();
     let rows = all
         .into_iter()
