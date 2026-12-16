@@ -198,7 +198,7 @@ These symbols are listed in **`exported_symbols`** and covered by **`FfiExported
 | `rdp_excel_ingest_path_sheet` | Excel sheet ingest (schema inferred in Rust; no schema on the wire) |
 | `rdp_ingest_ordered_paths_json` | Multi-path payload: `paths`, `schema` / `schema_ref`, `options`, `response.mode` (`dataset` \| `parquet_temp` \| `arrow_ipc_temp`) |
 | `rdp_run_pipeline_json` | Declarative pipeline: sources → optional `transform.sql` on `df` → sinks (`parquet_file`, `xml_file`, …) |
-| `rdp_recipe_ops_json` | In-memory `parse_date`, `dedupe`, or `split_filter`. Java: `RdpNativeJson.recipeOps`. Example: `RecipeSurfaceExample` |
+| `rdp_recipe_ops_json` | In-memory `parse_date`, `dedupe`, or `split_filter`. Payload: `op`, serde `dataset`, and op fields (`column`/`format`, `columns`/`keep`, or `column`/`predicate`/`value`). `interchange.matched` is the kept dataset; date parse and comparisons also return `held_aside`. Java: `RdpNativeJson.recipeOps`. Example: [`RecipeSurfaceExample`](EXAMPLES.md#date-parse-dedupe-comparisons-header-and-footer-recipesurfaceexample). CSV `header_row_index` and `skip_footer_rows` stay on `rdp_ingest_csv_path`. |
 | `rdp_export_parquet_temp` | Small Rust-built sample Parquet in OS temp dir (handoff) |
 | `rdp_export_arrow_ipc_temp` | Temp Arrow IPC file handoff |
 | `rdp_export_polars_parquet_temp` | Temp Parquet via Polars writer |

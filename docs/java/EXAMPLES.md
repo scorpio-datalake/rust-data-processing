@@ -691,6 +691,36 @@ Counterpart to [`docs/python/PHASE2_EXAMPLES.md`](../python/PHASE2_EXAMPLES.md).
 | 9 | Ingest → validate → JSONL | [`IngestValidateJsonlEndToEnd.java`](examples/IngestValidateJsonlEndToEnd.java) | `people.csv` ingest + validation + JSONL preview parity |
 | 10 | Watermark / ordered paths | [`OrderedPaths.java`](examples/OrderedPaths.java) | (see [Incremental batches](#incremental-batches-watermarks-directory-scan) above) |
 
+### Date parse, dedupe, comparisons, header and footer (`RecipeSurfaceExample`)
+
+Python’s [`Date parse, dedupe, and comparisons`](../python/README.md#date-parse-dedupe-and-comparisons) section is [`RecipeSurfaceExample.java`](examples/RecipeSurfaceExample.java). In-memory ops go through `RdpNativeJson.recipeOps` (`rdp_recipe_ops_json`). CSV layout goes through `rdp_ingest_csv_path`. Fixtures are under `tests/fixtures/recipe_surface/`.
+
+Each recipe payload is one JSON object: `op`, a serde `dataset`, and the fields for that op. The success envelope’s `interchange.matched` is the kept dataset. Date parse and comparisons also return `interchange.held_aside`.
+
+| `op` | Extra fields | Result |
+| --- | --- | --- |
+| `parse_date` | `column`, `format` (strftime, for example `%Y-%m-%d`) | `matched` stores that column as `Date`. A miss, including null, stays on `held_aside` as the original `Utf8` or `Null`. Spaces and tabs around the text are ignored. |
+| `dedupe` | `columns` (string array), `keep` (`first` or `last`, default `first`) | One row per key in `matched`. Extra rows are dropped. There is no `held_aside`. |
+| `split_filter` | `column`, `predicate` (`eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `is_blank`, `not_blank`), and `value` for the six comparisons | Matching rows in `matched`. The other rows in `held_aside`. |
+
+`parse_date.payload.json` uses format `%Y-%m-%d` on column `day`. The example expects two matched rows (the first cell tagged `Date`) and two held rows (the first held cell still `{"Utf8":"not-a-date"}`).
+
+`dedupe.payload.json` uses `columns: ["id"]` and `keep: "first"`. The example expects two rows, Ada then Lin.
+
+`split_filter.payload.json` uses `predicate: "gt"` and `value: {"Int64": 1}` on `id`. The example expects the two `id = 2` rows in `matched` and the two `id = 1` rows in `held_aside`.
+
+Header and footer options are ingest options, not a recipe op. `layout.csv` is a title row, then `id,name`, then Ada and Grace, then a footer. `payloads/layout.options.json` is:
+
+```json
+{
+  "format": "csv",
+  "header_row_index": 1,
+  "skip_footer_rows": 1
+}
+```
+
+`header_row_index` 0 is the first row. The example reads that file with `schemas/layout.schema.json` and expects `[[1, Ada], [2, Grace]]`. The same two keys apply to Excel ingest. `header_row_index` is only for CSV and Excel.
+
 ### DataFrame-centric Polars SQL (`DataFrameCentricPipeline`)
 
 Python’s lazy `DataFrame.filter_eq(…).multiply_f64(…)` maps to **Polars SQL** on table `df` inside a pipeline. Fixture SQL filters `active = TRUE` and doubles `score`; the Parquet sink should have **2 rows**.
