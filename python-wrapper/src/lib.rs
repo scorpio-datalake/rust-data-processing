@@ -232,7 +232,7 @@ fn merge_ingestion_options(
 }
 
 /// In-memory tabular dataset (mirrors `rust_data_processing::types::DataSet`).
-#[pyclass(name = "DataSet")]
+#[pyclass(name = "DataSet", from_py_object)]
 #[derive(Clone)]
 pub struct PyDataSet {
     pub(crate) inner: DataSet,
