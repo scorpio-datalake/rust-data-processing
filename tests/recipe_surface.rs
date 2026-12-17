@@ -2,12 +2,10 @@
 
 use std::io::Write;
 
-use rust_data_processing::ingestion::{ingest_from_path, IngestionOptions};
+use rust_data_processing::ingestion::{IngestionOptions, ingest_from_path};
 use rust_data_processing::pipeline::{DataFrame, DedupeKeep, Predicate};
 use rust_data_processing::transform::{TransformSpec, TransformStep};
-use rust_data_processing::types::{
-    parse_iso_date, DataSet, DataType, Field, Schema, Value,
-};
+use rust_data_processing::types::{DataSet, DataType, Field, Schema, Value, parse_iso_date};
 
 fn people() -> DataSet {
     DataSet::new(
@@ -27,11 +25,7 @@ fn people() -> DataSet {
                 Value::Utf8("Grace".into()),
                 Value::Utf8("not-a-date".into()),
             ],
-            vec![
-                Value::Int64(2),
-                Value::Utf8("Lin".into()),
-                Value::Null,
-            ],
+            vec![Value::Int64(2), Value::Utf8("Lin".into()), Value::Null],
             vec![
                 Value::Int64(2),
                 Value::Utf8("Ken".into()),
@@ -140,10 +134,7 @@ fn comparisons_split_failures_for_the_caller() {
 #[test]
 fn csv_header_index_and_footer_skip() {
     let dir = std::env::temp_dir();
-    let path = dir.join(format!(
-        "rdp-layout-{}.csv",
-        std::process::id()
-    ));
+    let path = dir.join(format!("rdp-layout-{}.csv", std::process::id()));
     {
         let mut f = std::fs::File::create(&path).unwrap();
         writeln!(f, "title row").unwrap();

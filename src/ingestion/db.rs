@@ -10,8 +10,8 @@
 use std::convert::TryFrom;
 
 use arrow::array::{
-    Array,     BooleanArray, Date32Array, Float32Array, Float64Array, Int8Array, Int16Array, Int32Array,
-    Int64Array, StringArray, UInt8Array, UInt16Array, UInt32Array, UInt64Array,
+    Array, BooleanArray, Date32Array, Float32Array, Float64Array, Int8Array, Int16Array,
+    Int32Array, Int64Array, StringArray, UInt8Array, UInt16Array, UInt32Array, UInt64Array,
 };
 use arrow::datatypes::DataType as ArrowDataType;
 use arrow::record_batch::RecordBatch;
@@ -22,7 +22,7 @@ use connectorx::prelude::CXQuery;
 use connectorx::source_router::SourceConn;
 
 use crate::error::{IngestionError, IngestionResult};
-use crate::types::{parse_iso_date, DataSet, DataType, Field, Schema, Value};
+use crate::types::{DataSet, DataType, Field, Schema, Value, parse_iso_date};
 
 use super::IngestionOptions;
 use super::watermark::{apply_watermark_after_ingest, validate_watermark_config};

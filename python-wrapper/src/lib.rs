@@ -201,9 +201,7 @@ fn predicate_from_py(
 
 fn reject_blank_value(op: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
     if value.is_some() {
-        return Err(PyValueError::new_err(format!(
-            "{op} does not take a value"
-        )));
+        return Err(PyValueError::new_err(format!("{op} does not take a value")));
     }
     Ok(())
 }

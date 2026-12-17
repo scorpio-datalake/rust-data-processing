@@ -7,7 +7,7 @@ use rdkafka::message::OwnedHeaders;
 use rdkafka::producer::{BaseProducer, BaseRecord, Producer};
 
 use crate::error::{IngestionError, IngestionResult};
-use crate::types::{format_iso_date, DataSet, Value};
+use crate::types::{DataSet, Value, format_iso_date};
 
 use super::KafkaProducerBuilder;
 

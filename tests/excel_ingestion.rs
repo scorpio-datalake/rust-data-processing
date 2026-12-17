@@ -38,7 +38,7 @@ fn write_titled_sheet(path: &PathBuf) {
 #[test]
 fn excel_header_index_footer_skip_and_named_sheet() {
     use rust_data_processing::ingestion::{
-        ingest_from_path, ExcelSheetSelection, IngestionFormat, IngestionOptions,
+        ExcelSheetSelection, IngestionFormat, IngestionOptions, ingest_from_path,
     };
     use rust_data_processing::types::{DataType, Field};
 

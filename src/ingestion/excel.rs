@@ -3,7 +3,7 @@ use std::path::Path;
 use calamine::{Data, Reader, open_workbook_auto};
 
 use crate::error::{IngestionError, IngestionResult};
-use crate::types::{parse_iso_date, DataSet, DataType, Schema, Value, ymd_to_unix_days};
+use crate::types::{DataSet, DataType, Schema, Value, parse_iso_date, ymd_to_unix_days};
 
 /// Ingest an Excel document (`.xlsx`, `.xls`, `.ods`, etc.) into an in-memory `DataSet`.
 ///
@@ -79,13 +79,8 @@ pub fn ingest_excel_workbook_from_path_with_layout(
     let mut all_rows: Vec<Vec<Value>> = Vec::new();
     for sheet in sheets {
         let range = workbook.worksheet_range(&sheet)?;
-        let mut sheet_rows = ingest_sheet_range(
-            &sheet,
-            &range,
-            schema,
-            header_row_index,
-            skip_footer_rows,
-        )?;
+        let mut sheet_rows =
+            ingest_sheet_range(&sheet, &range, schema, header_row_index, skip_footer_rows)?;
         all_rows.append(&mut sheet_rows);
     }
 
@@ -382,14 +377,15 @@ fn header_cells_at(
     range: &calamine::Range<Data>,
     header_row_index: usize,
 ) -> IngestionResult<(usize, Vec<String>)> {
-    let row = range.rows().nth(header_row_index).ok_or_else(|| {
-        IngestionError::SchemaMismatch {
+    let row = range
+        .rows()
+        .nth(header_row_index)
+        .ok_or_else(|| IngestionError::SchemaMismatch {
             message: format!(
                 "header_row_index {header_row_index} is past the end of the sheet ({} row(s))",
                 range.rows().count()
             ),
-        }
-    })?;
+        })?;
     let header_cells = row.iter().map(cell_to_header_string).collect();
     Ok((header_row_index, header_cells))
 }
@@ -478,22 +474,22 @@ fn parse_date_cell(row: usize, column: &str, c: &Data) -> IngestionResult<Value>
                 message: "expected date YYYY-MM-DD".to_string(),
             })?
         }
-        Data::Int(i) => excel_serial_to_unix_days(*i as f64).ok_or_else(|| {
-            IngestionError::ParseError {
+        Data::Int(i) => {
+            excel_serial_to_unix_days(*i as f64).ok_or_else(|| IngestionError::ParseError {
                 row,
                 column: column.to_string(),
                 raw: i.to_string(),
                 message: "excel serial is outside the date range".to_string(),
-            }
-        })?,
-        Data::Float(f) => excel_serial_to_unix_days(*f).ok_or_else(|| {
-            IngestionError::ParseError {
+            })?
+        }
+        Data::Float(f) => {
+            excel_serial_to_unix_days(*f).ok_or_else(|| IngestionError::ParseError {
                 row,
                 column: column.to_string(),
                 raw: f.to_string(),
                 message: "excel serial is outside the date range".to_string(),
-            }
-        })?,
+            })?
+        }
         _ => {
             return Err(IngestionError::ParseError {
                 row,

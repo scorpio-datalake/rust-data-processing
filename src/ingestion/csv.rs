@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::error::{IngestionError, IngestionResult};
-use crate::types::{parse_iso_date, DataSet, DataType, Schema, Value};
+use crate::types::{DataSet, DataType, Schema, Value, parse_iso_date};
 
 use polars::prelude::*;
 
@@ -58,7 +58,11 @@ pub fn infer_csv_schema_with_layout(
     header_row_index: Option<usize>,
     skip_footer_rows: usize,
 ) -> IngestionResult<Schema> {
-    let table = read_csv_table(path.as_ref(), header_row_index.unwrap_or(0), skip_footer_rows)?;
+    let table = read_csv_table(
+        path.as_ref(),
+        header_row_index.unwrap_or(0),
+        skip_footer_rows,
+    )?;
     Ok(infer_schema_from_csv_table(&table))
 }
 
@@ -308,14 +312,16 @@ fn parse_typed_value(
                     message,
                 })
         }
-        DataType::Date => parse_iso_date(trimmed).map(Value::Date).ok_or_else(|| {
-            IngestionError::ParseError {
-                row,
-                column: column.to_owned(),
-                raw: raw.to_owned(),
-                message: "expected date YYYY-MM-DD".to_string(),
-            }
-        }),
+        DataType::Date => {
+            parse_iso_date(trimmed)
+                .map(Value::Date)
+                .ok_or_else(|| IngestionError::ParseError {
+                    row,
+                    column: column.to_owned(),
+                    raw: raw.to_owned(),
+                    message: "expected date YYYY-MM-DD".to_string(),
+                })
+        }
     }
 }
 

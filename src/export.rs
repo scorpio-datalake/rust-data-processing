@@ -6,7 +6,7 @@
 use serde_json::{Map, Value as JsonValue};
 
 use crate::error::{IngestionError, IngestionResult};
-use crate::types::{format_iso_date, DataSet, Value};
+use crate::types::{DataSet, Value, format_iso_date};
 
 fn cell_to_json(v: &Value) -> JsonValue {
     match v {

@@ -13,7 +13,7 @@ use rust_data_processing::outliers::{OutlierMethod, OutlierOptions};
 use rust_data_processing::processing::VarianceKind;
 use rust_data_processing::profiling::{ProfileOptions, SamplingMode};
 use rust_data_processing::types::{
-    unix_days_to_ymd, ymd_to_unix_days, DataType, Field, Schema, Value,
+    DataType, Field, Schema, Value, unix_days_to_ymd, ymd_to_unix_days,
 };
 use rust_data_processing::validation::{Check, Severity, ValidationSpec};
 

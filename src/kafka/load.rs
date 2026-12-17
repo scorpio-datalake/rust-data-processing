@@ -5,7 +5,7 @@
 
 use crate::error::{IngestionError, IngestionResult};
 use crate::kafka::record::KafkaStreamRecord;
-use crate::types::{parse_iso_date, DataSet, DataType, Field, Schema, Value};
+use crate::types::{DataSet, DataType, Field, Schema, Value, parse_iso_date};
 
 /// **Load:** host-provided stream records → landing table (`DataSet`).
 ///

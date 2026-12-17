@@ -10,7 +10,7 @@ use std::fs::File;
 use std::path::Path;
 
 use crate::error::{IngestionError, IngestionResult};
-use crate::types::{parse_iso_date, DataSet, DataType, Schema, Value};
+use crate::types::{DataSet, DataType, Schema, Value, parse_iso_date};
 
 use polars::prelude::*;
 

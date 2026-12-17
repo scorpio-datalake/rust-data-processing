@@ -68,9 +68,10 @@ fn recipe_ops_linked(payload: &str) -> Result<serde_json::Value, String> {
             let predicate_name = req_str(&body, "predicate")?;
             let value = match body.get("value") {
                 None | Some(serde_json::Value::Null) => None,
-                Some(v) => Some(serde_json::from_value::<Value>(v.clone()).map_err(|e| {
-                    format!("comparison value: {e}")
-                })?),
+                Some(v) => Some(
+                    serde_json::from_value::<Value>(v.clone())
+                        .map_err(|e| format!("comparison value: {e}"))?,
+                ),
             };
             let predicate = comparison_predicate(&column, &predicate_name, value)?;
             let split = frame.split_filter(predicate).map_err(|e| e.to_string())?;
@@ -137,8 +138,8 @@ fn comparison_predicate(
         "not_blank" => Predicate::NotNull { column },
         other => {
             return Err(format!(
-                "unknown comparison {other}; expected eq, neq, gt, gte, lt, lte, is_blank, not_blank"
-            ))
+            "unknown comparison {other}; expected eq, neq, gt, gte, lt, lte, is_blank, not_blank"
+        ))
         }
     })
 }
