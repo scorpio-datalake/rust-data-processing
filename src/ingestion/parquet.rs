@@ -65,6 +65,7 @@ fn dtype_compatible_with_schema(
 
     match schema_dtype {
         DataType::Utf8 => matches!(polars_dtype, P::String),
+        DataType::Date => matches!(polars_dtype, P::Date),
         DataType::Bool => matches!(polars_dtype, P::Boolean),
         DataType::Int64 => matches!(
             polars_dtype,

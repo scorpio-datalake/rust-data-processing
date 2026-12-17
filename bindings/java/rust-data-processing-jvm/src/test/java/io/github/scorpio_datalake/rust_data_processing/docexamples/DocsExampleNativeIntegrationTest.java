@@ -408,6 +408,11 @@ final class DocsExampleNativeIntegrationTest {
   }
 
   @Test
+  void recipeSurfaceMatchesDocsExample() throws Throwable {
+    runWithNative(JvmNativeContractScenarios::runRecipeSurfaceContract);
+  }
+
+  @Test
   void warehouseExportHandoffMatchesDocsExample() throws Throwable {
     runWithNative(JvmNativeContractScenarios::runWarehouseExportHandoffContract);
   }

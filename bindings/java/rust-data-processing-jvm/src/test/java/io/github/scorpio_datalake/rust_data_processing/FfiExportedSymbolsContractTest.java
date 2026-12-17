@@ -242,6 +242,9 @@ final class FfiExportedSymbolsContractTest {
       case "rdp_run_pipeline_json":
         JvmNativeContractScenarios.runPipelineJsonContract(linker, lookup, arena);
         return;
+      case "rdp_recipe_ops_json":
+        JvmNativeContractScenarios.runRecipeSurfaceContract(linker, lookup, arena);
+        return;
       case "rdp_kafka_elt_load_records_json":
         JvmNativeContractScenarios.runKafkaEltLoadRecordsJsonContract(linker, lookup, arena);
         return;

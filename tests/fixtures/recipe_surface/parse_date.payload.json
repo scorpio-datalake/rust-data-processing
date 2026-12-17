@@ -1,0 +1,20 @@
+{
+  "op": "parse_date",
+  "column": "day",
+  "format": "%Y-%m-%d",
+  "dataset": {
+    "schema": {
+      "fields": [
+        {"name": "id", "data_type": "Int64"},
+        {"name": "name", "data_type": "Utf8"},
+        {"name": "day", "data_type": "Utf8"}
+      ]
+    },
+    "rows": [
+      [{"Int64": 1}, {"Utf8": "Ada"}, {"Utf8": "2020-01-02"}],
+      [{"Int64": 1}, {"Utf8": "Grace"}, {"Utf8": "not-a-date"}],
+      [{"Int64": 2}, {"Utf8": "Lin"}, "Null"],
+      [{"Int64": 2}, {"Utf8": "Ken"}, {"Utf8": " 2020-03-04 "}]
+    ]
+  }
+}

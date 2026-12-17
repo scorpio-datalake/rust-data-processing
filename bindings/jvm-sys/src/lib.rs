@@ -12,6 +12,7 @@ mod parity;
 mod parity_mirrors;
 mod parity_support;
 mod pipeline_run;
+mod recipe_ops;
 
 /// Bump only when ABI / calling conventions for exported symbols break.
 #[no_mangle]

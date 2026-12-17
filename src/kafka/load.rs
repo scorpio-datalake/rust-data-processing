@@ -5,7 +5,7 @@
 
 use crate::error::{IngestionError, IngestionResult};
 use crate::kafka::record::KafkaStreamRecord;
-use crate::types::{DataSet, DataType, Field, Schema, Value};
+use crate::types::{DataSet, DataType, Field, Schema, Value, parse_iso_date};
 
 /// **Load:** host-provided stream records → landing table (`DataSet`).
 ///
@@ -141,6 +141,11 @@ fn string_to_value(s: &str, dt: &DataType) -> IngestionResult<Value> {
                     message: format!("kafka value bool cast failed: {e}"),
                 })
         }
+        DataType::Date => parse_iso_date(s.trim()).map(Value::Date).ok_or_else(|| {
+            IngestionError::SchemaMismatch {
+                message: "kafka value date cast failed: expected YYYY-MM-DD".to_string(),
+            }
+        }),
     }
 }
 

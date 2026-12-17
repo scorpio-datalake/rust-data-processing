@@ -369,6 +369,17 @@ fn values_to_series(values: &[Value]) -> Series {
             }
             Series::new("set".into(), v)
         }
+        Value::Date(_) => {
+            let mut v: Vec<i32> = Vec::with_capacity(values.len());
+            for x in values {
+                if let Value::Date(d) = x {
+                    v.push(*d);
+                }
+            }
+            Series::new("set".into(), v)
+                .cast(&polars::datatypes::DataType::Date)
+                .unwrap_or_else(|_| Series::new("set".into(), Vec::<i32>::new()))
+        }
         Value::Float64(_) | Value::Null => Series::new("set".into(), Vec::<String>::new()),
     }
 }
@@ -485,6 +496,7 @@ fn any_to_value(v: AnyValue) -> Value {
         AnyValue::Float64(x) => Value::Float64(x),
         AnyValue::String(s) => Value::Utf8(s.to_string()),
         AnyValue::StringOwned(s) => Value::Utf8(s.to_string()),
+        AnyValue::Date(days) => Value::Date(days),
         other => Value::Utf8(other.to_string()),
     }
 }
@@ -496,6 +508,7 @@ fn value_to_json(v: &Value) -> serde_json::Value {
         Value::Float64(x) => serde_json::json!(x),
         Value::Bool(b) => serde_json::json!(b),
         Value::Utf8(s) => serde_json::json!(s),
+        Value::Date(days) => serde_json::json!(crate::types::format_iso_date(*days)),
     }
 }
 

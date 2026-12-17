@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Recipe surface:** `parse_date` (strftime, success type `date`, misses held aside with the original value), row-dropping `dedupe` (`keep` `first` or `last`, also a `Dedupe` transform step), and comparisons `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `is_blank`, `not_blank` (`filter_cmp` drops failures; `split_filter` returns them). Python: `DataFrame` methods and module functions. JVM: `rdp_recipe_ops_json` / `RdpNativeJson.recipeOps`. Ingest `header_row_index` and `skip_footer_rows` for CSV and Excel. Docs: `docs/python/README.md`, `docs/java/EXAMPLES.md` (`RecipeSurfaceExample`).
+
 - **JVM native classifiers (P3-E1-S1e):** Maven **`rdp-jvm-sys:{version}:{classifier}`** JARs per OS/CPU; **`RdpNativeJson`** loads from **`META-INF/native/`** on the classpath; CI workflow **`jvm_native_maven_release.yml`**; local smoke **`scripts/test_native_classifier_local.sh`**.
 
 ### Changed

@@ -12,7 +12,7 @@ use quick_xml::escape::unescape;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 
 use crate::error::{IngestionError, IngestionResult};
-use crate::types::{DataSet, DataType, Schema, Value};
+use crate::types::{DataSet, DataType, Schema, Value, format_iso_date, parse_iso_date};
 
 const ROOT: &str = "rdp_records";
 const RECORD: &str = "record";
@@ -30,6 +30,7 @@ fn value_to_text(v: &Value) -> String {
         Value::Float64(f) => f.to_string(),
         Value::Bool(b) => b.to_string(),
         Value::Utf8(s) => s.clone(),
+        Value::Date(days) => format_iso_date(*days),
     }
 }
 
@@ -53,6 +54,11 @@ fn parse_text_to_value(raw: &str, dt: &DataType) -> IngestionResult<Value> {
             _ => Err(xml_err(format!("invalid Bool in XML: {trimmed:?}"))),
         },
         DataType::Utf8 => Ok(Value::Utf8(trimmed.to_string())),
+        DataType::Date => parse_iso_date(trimmed).map(Value::Date).ok_or_else(|| {
+            xml_err(format!(
+                "invalid Date in XML (expected YYYY-MM-DD): {trimmed:?}"
+            ))
+        }),
     }
 }
 
@@ -142,8 +148,8 @@ pub fn ingest_xml_from_path(path: impl AsRef<Path>, schema: &Schema) -> Ingestio
                     let decoded = e
                         .xml10_content()
                         .map_err(|err| xml_err(format!("xml text: {err}")))?;
-                    let text = unescape(&decoded)
-                        .map_err(|err| xml_err(format!("xml text: {err}")))?;
+                    let text =
+                        unescape(&decoded).map_err(|err| xml_err(format!("xml text: {err}")))?;
                     field_values
                         .entry(field.clone())
                         .and_modify(|v| {

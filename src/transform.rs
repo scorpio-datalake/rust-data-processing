@@ -61,7 +61,7 @@
 //! ```
 
 use crate::error::{IngestionError, IngestionResult};
-use crate::pipeline::{CastMode, DataFrame};
+use crate::pipeline::{CastMode, DataFrame, DedupeKeep};
 use crate::types::{DataSet, DataType, Schema, Value};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -102,6 +102,11 @@ pub enum TransformStep {
     Utf8Truncate { column: String, max_chars: usize },
     /// Replace non-null UTF-8 with lowercase hex SHA-256 of the original UTF-8 bytes; nulls unchanged.
     Utf8Sha256Hex { column: String },
+    /// Keep one row per key. Extra rows are dropped. This is not a validation report.
+    Dedupe {
+        columns: Vec<String>,
+        keep: DedupeKeep,
+    },
     /// If a UTF-8 cell is longer than `keep_left + keep_right`, keep both ends and insert `redaction` between; shorter cells unchanged.
     Utf8RedactMiddle {
         column: String,
@@ -174,6 +179,10 @@ impl TransformSpec {
                     source,
                     delta,
                 } => df.with_add_f64(name, source, *delta)?,
+                TransformStep::Dedupe { columns, keep } => {
+                    let cols: Vec<&str> = columns.iter().map(|s| s.as_str()).collect();
+                    df.dedupe(&cols, *keep)?
+                }
                 TransformStep::Utf8Truncate { column, max_chars } => {
                     Self::apply_utf8_dataset_step(df, |ds| {
                         utf8_truncate_dataset(ds, column, *max_chars)
@@ -278,7 +287,8 @@ pub mod arrow {
     use std::sync::Arc;
 
     use arrow::array::{
-        Array, ArrayRef, BooleanArray, Float64Array, Int64Array, LargeStringArray, StringArray,
+        Array, ArrayRef, BooleanArray, Date32Array, Float64Array, Int64Array, LargeStringArray,
+        StringArray,
     };
     use arrow::compute::concat_batches;
     use arrow::datatypes::{DataType as ArrowDataType, Field, Schema as ArrowSchema};
@@ -295,6 +305,7 @@ pub mod arrow {
                 ArrowDataType::Float64 => DataType::Float64,
                 ArrowDataType::Boolean => DataType::Bool,
                 ArrowDataType::Utf8 | ArrowDataType::LargeUtf8 => DataType::Utf8,
+                ArrowDataType::Date32 => DataType::Date,
                 other => {
                     return Err(IngestionError::SchemaMismatch {
                         message: format!("unsupported Arrow dtype in schema: {other:?}"),
@@ -388,6 +399,25 @@ pub mod arrow {
                     cols.push(Arc::new(StringArray::from(v)) as ArrayRef);
                     arrow_fields.push(Field::new(&field.name, ArrowDataType::Utf8, true));
                 }
+                DataType::Date => {
+                    let mut v = Vec::with_capacity(ds.row_count());
+                    for row in &ds.rows {
+                        match row.get(col_idx) {
+                            Some(Value::Null) | None => v.push(None),
+                            Some(Value::Date(x)) => v.push(Some(*x)),
+                            Some(other) => {
+                                return Err(IngestionError::ParseError {
+                                    row: 1,
+                                    column: field.name.clone(),
+                                    raw: format!("{other:?}"),
+                                    message: "value does not match schema type Date".to_string(),
+                                });
+                            }
+                        }
+                    }
+                    cols.push(Arc::new(Date32Array::from(v)) as ArrayRef);
+                    arrow_fields.push(Field::new(&field.name, ArrowDataType::Date32, true));
+                }
             }
         }
 
@@ -479,6 +509,18 @@ pub mod arrow {
                                     field.name
                                 ),
                             });
+                        }
+                    }
+                    DataType::Date => {
+                        let a = arr.as_any().downcast_ref::<Date32Array>().ok_or_else(|| {
+                            IngestionError::SchemaMismatch {
+                                message: format!("arrow column '{}' is not Date32", field.name),
+                            }
+                        })?;
+                        if a.is_null(row_i) {
+                            Value::Null
+                        } else {
+                            Value::Date(a.value(row_i))
                         }
                     }
                 };

@@ -34,7 +34,7 @@ Use this as a **tour of the Python API** (the same page is rendered on [GitHub P
 | --- | --- |
 | **File ETL** (CSV, JSON, Parquet, Excel) | [Quick start](#quick-start-library-usage), [JSON / Parquet / Excel](#json-parquet-and-excel), [Ordered paths & directory scans](#ordered-paths-and-directory-scans-incremental-batches) |
 | **Databases** (Python driver vs built-in ConnectorX) | [Database sources: two ways](#database-sources-two-ways), [ConnectorX](#direct-db-ingestion-connectorx-feature-gated) |
-| **SQL & lazy `DataFrame`** | [SQL](#sql-queries-polars-backed-phase-1), [DataFrame pipelines](#dataframe-centric-pipelines-polars-backed-phase-1), [Cookbook](#cookbook-phase-1) |
+| **SQL & lazy `DataFrame`** | [SQL](#sql-queries-polars-backed-phase-1), [DataFrame pipelines](#dataframe-centric-pipelines-polars-backed-phase-1), [Date, dedupe, comparisons](#date-parse-dedupe-and-comparisons), [Cookbook](#cookbook-phase-1) |
 | **Declarative transforms** | [`TransformSpec`](#end-user-transformation-spec-transformspec-phase-1) |
 | **ML / QA** (profile, validate, outliers) | [ML-oriented flow](#ml--training-dataset-prep-phase-1), [Profiling](#profiling-phase-1), [Validation](#validation-phase-1), [Outliers](#outlier-detection-phase-1) |
 | **Phase 2** (JSONL export, privacy, truncation, UTF-8 transforms, median, Delta handoff) | [Phase 2 examples](PHASE2_EXAMPLES.md), [Delta / Iceberg](#delta-lake--apache-iceberg-read-path) |
@@ -144,6 +144,96 @@ out = (
     .collect()
 )
 assert out.row_count() == 2
+```
+
+## Date parse, dedupe, and comparisons
+
+These four calls are the recipe surface. The same cases are in `python-wrapper/tests/test_recipe_surface.py`. The JVM copy is [`RecipeSurfaceExample.java`](../java/examples/RecipeSurfaceExample.java).
+
+`parse_date` takes one strftime format, for example `%Y-%m-%d`. Rows that match come back with that column as a `date`. Leading and trailing spaces and tabs are ignored. A value that does not match, including null, stays on the held-aside frame with its original text. It is not dropped and it is not turned into null.
+
+`dedupe` keeps one row per key. `keep` is `first` or `last`. The other rows are dropped. The same step is `{"Dedupe": {"columns": ["id"], "keep": "first"}}` inside `transform_apply`.
+
+`split_filter` compares one column and returns `(matched, held_aside)`. `filter_cmp` is the same comparison and keeps only the matching rows. `op` is `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `is_blank`, or `not_blank`. The six value comparisons take `value`. `is_blank` and `not_blank` do not. `not_blank` is the not-null filter.
+
+```python
+import datetime as dt
+import rust_data_processing as rdp
+
+schema = [
+    {"name": "id", "data_type": "int64"},
+    {"name": "name", "data_type": "utf8"},
+    {"name": "day", "data_type": "utf8"},
+]
+rows = [
+    [1, "Ada", "2020-01-02"],
+    [1, "Grace", "not-a-date"],
+    [2, "Lin", None],
+    [2, "Ken", " 2020-03-04 "],
+]
+frame = rdp.DataFrame.from_dataset(rdp.DataSet(schema, rows))
+
+matched, held = rdp.parse_date(frame, "day", "%Y-%m-%d")
+ok = matched.collect()
+assert ok.schema()[2]["data_type"] == "date"
+assert ok.to_rows()[0][2] == dt.date(2020, 1, 2)
+assert ok.to_rows()[1][2] == dt.date(2020, 3, 4)
+assert held.collect().to_rows()[0][2] == "not-a-date"
+
+first = rdp.dedupe(frame, ["id"], "first").collect().to_rows()
+last = rdp.dedupe(frame, ["id"], "last").collect().to_rows()
+assert [row[1] for row in first] == ["Ada", "Lin"]
+assert [row[1] for row in last] == ["Grace", "Ken"]
+
+above, rest = rdp.split_filter(frame, "id", "gt", 1)
+assert [row[0] for row in above.collect().to_rows()] == [2, 2]
+assert [row[0] for row in rest.collect().to_rows()] == [1, 1]
+
+blank, present = rdp.split_filter(frame, "day", "is_blank")
+assert blank.collect().row_count() == 1
+assert present.collect().row_count() == 3
+assert rdp.filter_cmp(frame, "day", "not_blank").collect().row_count() == 3
+```
+
+The same dedupe as a transform spec. `output_schema` uses the Rust type names:
+
+```python
+out = rdp.transform_apply(
+    frame.collect(),
+    {
+        "output_schema": {
+            "fields": [
+                {"name": "id", "data_type": "Int64"},
+                {"name": "name", "data_type": "Utf8"},
+                {"name": "day", "data_type": "Utf8"},
+            ]
+        },
+        "steps": [{"Dedupe": {"columns": ["id"], "keep": "first"}}],
+    },
+)
+assert [row[1] for row in out.to_rows()] == ["Ada", "Lin"]
+```
+
+`ingest_from_path` accepts `header_row_index` (0 is the first row) and `skip_footer_rows` for CSV and Excel. The named sheet option is unchanged. This file has a title row and a footer row:
+
+```text
+title row
+id,name
+1,Ada
+2,Grace
+total,ignored
+```
+
+```python
+ds = rdp.ingest_from_path(
+    "titled.csv",
+    [
+        {"name": "id", "data_type": "int64"},
+        {"name": "name", "data_type": "utf8"},
+    ],
+    {"header_row_index": 1, "skip_footer_rows": 1},
+)
+assert ds.to_rows() == [[1, "Ada"], [2, "Grace"]]
 ```
 
 ## SQL queries (Polars-backed) (Phase 1)
@@ -286,6 +376,8 @@ spec = {
 out = rdp.transform_apply(ds, spec)
 assert out.column_names() == ["id", "score_f", "wx"]
 ```
+
+A dedupe step uses the same dict shape: `{"Dedupe": {"columns": ["id"], "keep": "first"}}`. `keep` is `first` or `last`. See [Date parse, dedupe, and comparisons](#date-parse-dedupe-and-comparisons).
 
 ## ML / training-dataset prep (Phase 1)
 

@@ -65,6 +65,18 @@ impl IngestionOptionsBuilder {
         self
     }
 
+    /// Use this 0-based row as the header for CSV and Excel. `0` is the first row.
+    pub fn header_row_index(mut self, index: usize) -> Self {
+        self.options.header_row_index = Some(index);
+        self
+    }
+
+    /// Drop this many data rows from the end of each file (or each Excel sheet).
+    pub fn skip_footer_rows(mut self, rows: usize) -> Self {
+        self.options.skip_footer_rows = rows;
+        self
+    }
+
     /// Keep rows strictly greater than this value on `watermark_column` (after ingest).
     pub fn watermark_exclusive_above(mut self, v: Value) -> Self {
         self.options.watermark_exclusive_above = Some(v);
@@ -118,6 +130,8 @@ mod tests {
             built.watermark_exclusive_above,
             direct.watermark_exclusive_above
         );
+        assert_eq!(built.header_row_index, direct.header_row_index);
+        assert_eq!(built.skip_footer_rows, direct.skip_footer_rows);
     }
 
     #[test]

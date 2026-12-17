@@ -71,6 +71,44 @@ pub mod excel {
     ) -> IngestionResult<Schema> {
         Err(disabled())
     }
+
+    pub fn ingest_excel_from_path_with_layout(
+        _path: impl AsRef<Path>,
+        _sheet_name: Option<&str>,
+        _schema: &Schema,
+        _header_row_index: Option<usize>,
+        _skip_footer_rows: usize,
+    ) -> IngestionResult<DataSet> {
+        Err(disabled())
+    }
+
+    pub fn ingest_excel_workbook_from_path_with_layout(
+        _path: impl AsRef<Path>,
+        _sheet_names: Option<&[&str]>,
+        _schema: &Schema,
+        _header_row_index: Option<usize>,
+        _skip_footer_rows: usize,
+    ) -> IngestionResult<DataSet> {
+        Err(disabled())
+    }
+
+    pub fn infer_excel_schema_from_path_with_layout(
+        _path: impl AsRef<Path>,
+        _sheet_name: Option<&str>,
+        _header_row_index: Option<usize>,
+        _skip_footer_rows: usize,
+    ) -> IngestionResult<Schema> {
+        Err(disabled())
+    }
+
+    pub fn infer_excel_schema_workbook_from_path_with_layout(
+        _path: impl AsRef<Path>,
+        _sheet_names: Option<&[&str]>,
+        _header_row_index: Option<usize>,
+        _skip_footer_rows: usize,
+    ) -> IngestionResult<Schema> {
+        Err(disabled())
+    }
 }
 #[cfg(feature = "file_transfer")]
 pub mod file_transfer;

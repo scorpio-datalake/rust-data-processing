@@ -158,7 +158,41 @@ __all__ = [
     "validate_dataset",
     "validate_dataset_json",
     "validate_dataset_markdown",
+    "parse_date",
+    "dedupe",
+    "split_filter",
+    "filter_cmp",
 ]
+
+
+def parse_date(frame: DataFrame, column: str, format: str):
+    """Parse ``column`` with one strftime ``format`` and split the rows.
+
+    ``matched`` carries a date column. Rows that are blank or do not match stay
+    in ``held_aside`` with the original text.
+    """
+    return frame.parse_date(column, format)
+
+
+def dedupe(frame: DataFrame, columns: list[str], keep: str = "first"):
+    """Drop duplicate rows on ``columns``, keeping ``first`` or ``last``."""
+    return frame.dedupe(columns, keep)
+
+
+def split_filter(frame: DataFrame, column: str, op: str, value: Any = None):
+    """Compare ``column`` and return ``(matched, held_aside)``.
+
+    ``op`` is ``eq``, ``neq``, ``gt``, ``gte``, ``lt``, ``lte``, ``is_blank``,
+    or ``not_blank``. A failed comparison, including a null compared with a
+    value, is the held-aside row.
+    """
+    return frame.split_filter(column, op, value)
+
+
+def filter_cmp(frame: DataFrame, column: str, op: str, value: Any = None):
+    """Keep rows that pass the comparison. Failed rows are dropped."""
+    return frame.filter_cmp(column, op, value)
+
 
 try:
     from ._rust_data_processing import (  # noqa: F401

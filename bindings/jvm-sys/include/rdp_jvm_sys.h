@@ -48,6 +48,9 @@ void rdp_ingest_ordered_paths_json(RdpJsonSlice *out, const char *payload_json);
 /** Ordered ingest + Polars SQL + sinks from one UTF-8 JSON document (see docs/java examples). */
 void rdp_run_pipeline_json(RdpJsonSlice *out, const char *payload_json);
 
+/** In-memory date parse, dedupe, or comparison split. Payload JSON → matched / held_aside datasets. */
+void rdp_recipe_ops_json(RdpJsonSlice *out, const char *payload_json);
+
 /** Kafka ELT: JSON poll window + landing schema → {@code interchange.dataset}. */
 void rdp_kafka_elt_load_records_json(RdpJsonSlice *out, const char *records_json, const char *schema_json);
 

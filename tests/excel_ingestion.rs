@@ -17,6 +17,51 @@ fn tmp_file(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("rust-data-processing-{name}-{nanos}.xlsx"))
 }
 
+fn write_titled_sheet(path: &PathBuf) {
+    use rust_xlsxwriter::Workbook;
+
+    let mut wb = Workbook::new();
+    let ws = wb.add_worksheet();
+    ws.set_name("People").unwrap();
+    ws.write_string(0, 0, "Quarterly extract").unwrap();
+    ws.write_string(1, 0, "id").unwrap();
+    ws.write_string(1, 1, "name").unwrap();
+    ws.write_number(2, 0, 1).unwrap();
+    ws.write_string(2, 1, "Ada").unwrap();
+    ws.write_number(3, 0, 2).unwrap();
+    ws.write_string(3, 1, "Grace").unwrap();
+    ws.write_string(4, 0, "footer").unwrap();
+    ws.write_string(4, 1, "ignore").unwrap();
+    wb.save(path).unwrap();
+}
+
+#[test]
+fn excel_header_index_footer_skip_and_named_sheet() {
+    use rust_data_processing::ingestion::{
+        ExcelSheetSelection, IngestionFormat, IngestionOptions, ingest_from_path,
+    };
+    use rust_data_processing::types::{DataType, Field};
+
+    let path = tmp_file("titled-sheet");
+    write_titled_sheet(&path);
+    let schema = Schema::new(vec![
+        Field::new("id", DataType::Int64),
+        Field::new("name", DataType::Utf8),
+    ]);
+    let opts = IngestionOptions {
+        format: Some(IngestionFormat::Excel),
+        excel_sheet_selection: ExcelSheetSelection::Sheet("People".into()),
+        header_row_index: Some(1),
+        skip_footer_rows: 1,
+        ..IngestionOptions::default()
+    };
+    let ds = ingest_from_path(&path, &schema, &opts).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(ds.row_count(), 2);
+    assert_eq!(ds.rows[0][1], Value::Utf8("Ada".into()));
+    assert_eq!(ds.rows[1][1], Value::Utf8("Grace".into()));
+}
+
 fn people_schema() -> Schema {
     PipelineBundle::from_repo_fixture("people").expect_schema("schemas/people_csv.schema.json")
 }

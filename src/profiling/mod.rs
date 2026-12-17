@@ -103,6 +103,7 @@ pub fn render_profile_report_json(report: &ProfileReport) -> IngestionResult<Str
                 DataType::Float64 => "float64",
                 DataType::Bool => "bool",
                 DataType::Utf8 => "utf8",
+                DataType::Date => "date",
             };
             let numeric = c.numeric.as_ref().map(|n| {
                 serde_json::json!({
@@ -164,6 +165,7 @@ fn render_columns_markdown(cols: &[ColumnProfile]) -> String {
             DataType::Float64 => "Float64",
             DataType::Bool => "Bool",
             DataType::Utf8 => "Utf8",
+            DataType::Date => "Date",
         };
         let (min, max, mean) = match &c.numeric {
             Some(n) => (
@@ -370,6 +372,7 @@ fn polars_dtype_to_profile_dtype(dt: &polars::datatypes::DataType) -> (DataType,
             (DataType::Int64, true)
         }
         P::Float32 | P::Float64 => (DataType::Float64, true),
+        P::Date => (DataType::Date, false),
         _ => (DataType::Utf8, false),
     }
 }

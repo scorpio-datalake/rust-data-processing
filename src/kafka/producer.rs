@@ -7,7 +7,7 @@ use rdkafka::message::OwnedHeaders;
 use rdkafka::producer::{BaseProducer, BaseRecord, Producer};
 
 use crate::error::{IngestionError, IngestionResult};
-use crate::types::{DataSet, Value};
+use crate::types::{DataSet, Value, format_iso_date};
 
 use super::KafkaProducerBuilder;
 
@@ -106,6 +106,7 @@ fn value_to_json(v: &Value) -> serde_json::Value {
             .map(serde_json::Value::Number)
             .unwrap_or(serde_json::Value::Null),
         Value::Utf8(s) => serde_json::Value::String(s.clone()),
+        Value::Date(days) => serde_json::Value::String(format_iso_date(*days)),
     }
 }
 
@@ -115,6 +116,7 @@ fn value_to_string(v: &Value) -> Option<String> {
         Value::Int64(i) => Some(i.to_string()),
         Value::Float64(f) => Some(f.to_string()),
         Value::Bool(b) => Some(b.to_string()),
+        Value::Date(days) => Some(format_iso_date(*days)),
         Value::Null => None,
     }
 }

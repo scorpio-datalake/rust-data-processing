@@ -157,7 +157,7 @@ Class-level Javadoc in each `.java` file explains **why** that sketch exists, **
 
 ## Example catalog {#example-catalog}
 
-All **37** classes in [`docs/java/examples/`](examples/):
+All **39** classes in [`docs/java/examples/`](examples/):
 
 ### Pipelines, SQL, and multi-format ETL
 
@@ -169,6 +169,7 @@ All **37** classes in [`docs/java/examples/`](examples/):
 | [`SqlJoinPipelineExample.java`](examples/SqlJoinPipelineExample.java) | JOIN-only tour via `rdp_parity_sql_suite_mirror` | `rdp_parity_sql_suite_mirror` | `sql_parity` (parity data) |
 | [`GroupByAggregatesExample.java`](examples/GroupByAggregatesExample.java) | `GROUP BY` / `HAVING` via SQL suite parity | `rdp_parity_sql_suite_mirror` | parity |
 | [`CookbookTransformsExample.java`](examples/CookbookTransformsExample.java) | Rename / cast / fill_null mapping spec | `rdp_parity_mapping_spec_mirror` | parity |
+| [`RecipeSurfaceExample.java`](examples/RecipeSurfaceExample.java) | Date parse, dedupe, comparison split, CSV header index and footer skip | `rdp_recipe_ops_json`, `rdp_ingest_csv_path` | `recipe_surface` |
 | [`ProcessingReduceExample.java`](examples/ProcessingReduceExample.java) | Filter / map / reduce row-wise API | `rdp_parity_processing` | parity |
 | [`ProfilingExample.java`](examples/ProfilingExample.java) | Dataset profiling JSON report | `rdp_parity_profiling` | parity |
 | [`OutlierDetectionExample.java`](examples/OutlierDetectionExample.java) | IQR outlier detection summary | `rdp_parity_outliers` | parity |
@@ -689,6 +690,36 @@ Counterpart to [`docs/python/PHASE2_EXAMPLES.md`](../python/PHASE2_EXAMPLES.md).
 | 8 | Delta / Iceberg handoff | [`DeltaLakeHandoff.java`](examples/DeltaLakeHandoff.java) | **Doc only** — lake read out-of-process; then Parquet ingest like `JsonParquetExcelSnippets` |
 | 9 | Ingest → validate → JSONL | [`IngestValidateJsonlEndToEnd.java`](examples/IngestValidateJsonlEndToEnd.java) | `people.csv` ingest + validation + JSONL preview parity |
 | 10 | Watermark / ordered paths | [`OrderedPaths.java`](examples/OrderedPaths.java) | (see [Incremental batches](#incremental-batches-watermarks-directory-scan) above) |
+
+### Date parse, dedupe, comparisons, header and footer (`RecipeSurfaceExample`)
+
+Python’s [`Date parse, dedupe, and comparisons`](../python/README.md#date-parse-dedupe-and-comparisons) section is [`RecipeSurfaceExample.java`](examples/RecipeSurfaceExample.java). In-memory ops go through `RdpNativeJson.recipeOps` (`rdp_recipe_ops_json`). CSV layout goes through `rdp_ingest_csv_path`. Fixtures are under `tests/fixtures/recipe_surface/`.
+
+Each recipe payload is one JSON object: `op`, a serde `dataset`, and the fields for that op. The success envelope’s `interchange.matched` is the kept dataset. Date parse and comparisons also return `interchange.held_aside`.
+
+| `op` | Extra fields | Result |
+| --- | --- | --- |
+| `parse_date` | `column`, `format` (strftime, for example `%Y-%m-%d`) | `matched` stores that column as `Date`. A miss, including null, stays on `held_aside` as the original `Utf8` or `Null`. Spaces and tabs around the text are ignored. |
+| `dedupe` | `columns` (string array), `keep` (`first` or `last`, default `first`) | One row per key in `matched`. Extra rows are dropped. There is no `held_aside`. |
+| `split_filter` | `column`, `predicate` (`eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `is_blank`, `not_blank`), and `value` for the six comparisons | Matching rows in `matched`. The other rows in `held_aside`. |
+
+`parse_date.payload.json` uses format `%Y-%m-%d` on column `day`. The example expects two matched rows (the first cell tagged `Date`) and two held rows (the first held cell still `{"Utf8":"not-a-date"}`).
+
+`dedupe.payload.json` uses `columns: ["id"]` and `keep: "first"`. The example expects two rows, Ada then Lin.
+
+`split_filter.payload.json` uses `predicate: "gt"` and `value: {"Int64": 1}` on `id`. The example expects the two `id = 2` rows in `matched` and the two `id = 1` rows in `held_aside`.
+
+Header and footer options are ingest options, not a recipe op. `layout.csv` is a title row, then `id,name`, then Ada and Grace, then a footer. `payloads/layout.options.json` is:
+
+```json
+{
+  "format": "csv",
+  "header_row_index": 1,
+  "skip_footer_rows": 1
+}
+```
+
+`header_row_index` 0 is the first row. The example reads that file with `schemas/layout.schema.json` and expects `[[1, Ada], [2, Grace]]`. The same two keys apply to Excel ingest. `header_row_index` is only for CSV and Excel.
 
 ### DataFrame-centric Polars SQL (`DataFrameCentricPipeline`)
 

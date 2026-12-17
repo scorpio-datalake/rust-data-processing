@@ -50,6 +50,7 @@ fn ensure_value_matches_type(v: &Value, dt: &DataType, ctx: &str) -> IngestionRe
         DataType::Float64 => matches!(v, Value::Float64(_)),
         DataType::Bool => matches!(v, Value::Bool(_)),
         DataType::Utf8 => matches!(v, Value::Utf8(_)),
+        DataType::Date => matches!(v, Value::Date(_)),
     };
     if ok {
         Ok(())
@@ -187,6 +188,28 @@ fn compare_cell_to_floor(
             };
             Ok(a.cmp(b))
         }
+        DataType::Date => {
+            let a = match cell {
+                Value::Date(d) => *d,
+                _ => {
+                    return Err(IngestionError::ParseError {
+                        row,
+                        column: column.to_string(),
+                        raw: format!("{cell:?}"),
+                        message: "expected date for watermark column".to_string(),
+                    });
+                }
+            };
+            let b = match floor {
+                Value::Date(d) => *d,
+                _ => {
+                    return Err(IngestionError::SchemaMismatch {
+                        message: "watermark value type mismatch (expected date)".to_string(),
+                    });
+                }
+            };
+            Ok(a.cmp(&b))
+        }
     }
 }
 
@@ -303,6 +326,16 @@ fn max_of_typed(dt: &DataType, a: &Value, b: &Value) -> Value {
         DataType::Utf8 => match (a, b) {
             (Value::Utf8(sa), Value::Utf8(sb)) => {
                 if sb.as_str() > sa.as_str() {
+                    b.clone()
+                } else {
+                    a.clone()
+                }
+            }
+            _ => b.clone(),
+        },
+        DataType::Date => match (a, b) {
+            (Value::Date(da), Value::Date(db)) => {
+                if db > da {
                     b.clone()
                 } else {
                     a.clone()

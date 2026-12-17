@@ -12,7 +12,9 @@ use rust_data_processing::ingestion::{
 use rust_data_processing::outliers::{OutlierMethod, OutlierOptions};
 use rust_data_processing::processing::VarianceKind;
 use rust_data_processing::profiling::{ProfileOptions, SamplingMode};
-use rust_data_processing::types::{DataType, Field, Schema, Value};
+use rust_data_processing::types::{
+    DataType, Field, Schema, Value, unix_days_to_ymd, ymd_to_unix_days,
+};
 use rust_data_processing::validation::{Check, Severity, ValidationSpec};
 
 pub(crate) fn ingestion_err_to_py(e: IngestionError) -> PyErr {
@@ -40,8 +42,9 @@ pub(crate) fn parse_data_type(s: &str) -> PyResult<DataType> {
         "float64" | "f64" | "double" => Ok(DataType::Float64),
         "bool" | "boolean" => Ok(DataType::Bool),
         "utf8" | "string" | "str" | "text" => Ok(DataType::Utf8),
+        "date" => Ok(DataType::Date),
         _ => Err(PyValueError::new_err(format!(
-            "unknown data_type '{s}'; expected int64, float64, bool, or utf8"
+            "unknown data_type '{s}'; expected int64, float64, bool, utf8, or date"
         ))),
     }
 }
@@ -74,6 +77,7 @@ pub(crate) fn schema_to_py_list(py: Python<'_>, schema: &Schema) -> PyResult<Py<
             DataType::Float64 => "float64",
             DataType::Bool => "bool",
             DataType::Utf8 => "utf8",
+            DataType::Date => "date",
         };
         d.set_item("data_type", dt)?;
         list.append(d)?;
@@ -149,6 +153,32 @@ pub(crate) fn ingestion_options_from_py(
     if let Some(v) = d.get_item("watermark_exclusive_above")? {
         o.watermark_exclusive_above = Some(value_from_py(&v)?);
     }
+    if let Some(v) = d.get_item("header_row_index")? {
+        if v.is_none() {
+            o.header_row_index = None;
+        } else {
+            let n: i64 = v.extract().map_err(|_| {
+                PyValueError::new_err("header_row_index must be a non-negative integer or None")
+            })?;
+            if n < 0 {
+                return Err(PyValueError::new_err(
+                    "header_row_index must be a non-negative integer or None",
+                ));
+            }
+            o.header_row_index = Some(n as usize);
+        }
+    }
+    if let Some(v) = d.get_item("skip_footer_rows")? {
+        let n: i64 = v.extract().map_err(|_| {
+            PyValueError::new_err("skip_footer_rows must be a non-negative integer")
+        })?;
+        if n < 0 {
+            return Err(PyValueError::new_err(
+                "skip_footer_rows must be a non-negative integer",
+            ));
+        }
+        o.skip_footer_rows = n as usize;
+    }
     Ok(o)
 }
 
@@ -172,6 +202,16 @@ pub(crate) fn value_to_py(py: Python<'_>, v: &Value) -> Py<PyAny> {
             .expect("str converts")
             .into_any()
             .unbind(),
+        Value::Date(days) => {
+            let (year, month, day) = unix_days_to_ymd(*days);
+            py.import("datetime")
+                .expect("datetime")
+                .getattr("date")
+                .expect("datetime.date")
+                .call1((year, month, day))
+                .expect("date constructs")
+                .unbind()
+        }
     }
 }
 
@@ -192,9 +232,30 @@ pub(crate) fn value_from_py(obj: &Bound<'_, PyAny>) -> PyResult<Value> {
     if let Ok(s) = obj.extract::<String>() {
         return Ok(Value::Utf8(s));
     }
+    if let Some(days) = py_date_to_days(obj) {
+        return Ok(Value::Date(days));
+    }
     Err(PyValueError::new_err(
-        "value must be None, int, float, bool, or str",
+        "value must be None, int, float, bool, str, or datetime.date",
     ))
+}
+
+fn py_date_to_days(obj: &Bound<'_, PyAny>) -> Option<i32> {
+    let py = obj.py();
+    let datetime = py.import("datetime").ok()?;
+    let date_ty = datetime.getattr("date").ok()?;
+    let datetime_ty = datetime.getattr("datetime").ok()?;
+    let date_obj = if obj.is_instance(&datetime_ty).ok()? {
+        obj.call_method0("date").ok()?
+    } else if obj.is_instance(&date_ty).ok()? {
+        obj.clone()
+    } else {
+        return None;
+    };
+    let year: i32 = date_obj.getattr("year").ok()?.extract().ok()?;
+    let month: u32 = date_obj.getattr("month").ok()?.extract().ok()?;
+    let day: u32 = date_obj.getattr("day").ok()?.extract().ok()?;
+    ymd_to_unix_days(year, month, day)
 }
 
 pub(crate) fn dataset_from_rows_py(

@@ -1486,6 +1486,7 @@ fn oracle_type_sql(dt: &rust_data_processing::types::DataType) -> Result<&'stati
         DataType::Float64 => "NUMBER",
         DataType::Bool => "NUMBER(1)",
         DataType::Utf8 => "VARCHAR2(4000)",
+        DataType::Date => "DATE",
     })
 }
 
@@ -1518,6 +1519,9 @@ fn oracle_value_string(
         (Value::Int64(i), DataType::Int64) => Ok(i.to_string()),
         (Value::Float64(f), DataType::Float64) => Ok(f.to_string()),
         (Value::Bool(b), DataType::Bool) => Ok(if *b { "1" } else { "0" }.to_string()),
+        (Value::Date(days), DataType::Date) => {
+            Ok(rust_data_processing::types::format_iso_date(*days))
+        }
         other => Err(format!("unsupported value for oracle sink: {other:?}")),
     }
 }
@@ -1661,6 +1665,7 @@ fn mssql_type_sql(dt: &rust_data_processing::types::DataType) -> Result<&'static
         DataType::Float64 => "FLOAT",
         DataType::Bool => "BIT",
         DataType::Utf8 => "NVARCHAR(4000)",
+        DataType::Date => "DATE",
     })
 }
 
@@ -1761,6 +1766,9 @@ fn mssql_row_sink(
                     (Value::Bool(b), DataType::Bool) => {
                         query.bind(*b);
                     }
+                    (Value::Date(days), DataType::Date) => {
+                        query.bind(rust_data_processing::types::format_iso_date(*days));
+                    }
                     other => {
                         return Err(format!("unsupported value for mssql sink: {other:?}"));
                     }
@@ -1813,6 +1821,7 @@ fn pg_type_sql(dt: &rust_data_processing::types::DataType) -> Result<&'static st
         DataType::Float64 => "DOUBLE PRECISION",
         DataType::Bool => "BOOLEAN",
         DataType::Utf8 => "TEXT",
+        DataType::Date => "DATE",
     })
 }
 
@@ -1874,6 +1883,10 @@ fn append_copy_text_field<W: std::io::Write>(
                 }
             }
             Ok(())
+        }
+        Value::Date(days) => {
+            let s = rust_data_processing::types::format_iso_date(*days);
+            w.write_all(s.as_bytes()).map_err(|e| e.to_string())
         }
     }
 }

@@ -32,7 +32,7 @@ use rust_data_processing::ingestion::{
 use rust_data_processing::outliers::{
     detect_outliers_dataset, render_outlier_report_json, render_outlier_report_markdown,
 };
-use rust_data_processing::pipeline::{Agg, CastMode, DataFrame, JoinKind, Predicate};
+use rust_data_processing::pipeline::{Agg, CastMode, DataFrame, DedupeKeep, JoinKind, Predicate};
 use rust_data_processing::privacy::{
     render_privacy_report_json, render_privacy_report_markdown, summarize_utf8_column_changes,
 };
@@ -138,6 +138,74 @@ fn join_kind_from_str(s: &str) -> PyResult<JoinKind> {
     }
 }
 
+fn predicate_from_py(
+    column: String,
+    op: &str,
+    value: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Predicate> {
+    let op = op.trim().to_ascii_lowercase();
+    let require_value = |value: Option<&Bound<'_, PyAny>>| -> PyResult<Value> {
+        let v = value.ok_or_else(|| PyValueError::new_err(format!("{op} takes a value")))?;
+        let parsed = value_from_py(v)?;
+        if matches!(parsed, Value::Null) {
+            return Err(PyValueError::new_err(format!(
+                "{op} takes a non-null value"
+            )));
+        }
+        Ok(parsed)
+    };
+    match op.as_str() {
+        "eq" => {
+            let value = match value {
+                Some(v) => value_from_py(v)?,
+                None => Value::Null,
+            };
+            Ok(Predicate::Eq { column, value })
+        }
+        "neq" => {
+            let value = match value {
+                Some(v) => value_from_py(v)?,
+                None => Value::Null,
+            };
+            Ok(Predicate::Neq { column, value })
+        }
+        "gt" => Ok(Predicate::Gt {
+            column,
+            value: require_value(value)?,
+        }),
+        "gte" => Ok(Predicate::Gte {
+            column,
+            value: require_value(value)?,
+        }),
+        "lt" => Ok(Predicate::Lt {
+            column,
+            value: require_value(value)?,
+        }),
+        "lte" => Ok(Predicate::Lte {
+            column,
+            value: require_value(value)?,
+        }),
+        "is_blank" => {
+            reject_blank_value(&op, value)?;
+            Ok(Predicate::IsBlank { column })
+        }
+        "not_blank" => {
+            reject_blank_value(&op, value)?;
+            Ok(Predicate::NotNull { column })
+        }
+        _ => Err(PyValueError::new_err(
+            "comparison op must be eq, neq, gt, gte, lt, lte, is_blank, or not_blank",
+        )),
+    }
+}
+
+fn reject_blank_value(op: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+    if value.is_some() {
+        return Err(PyValueError::new_err(format!("{op} does not take a value")));
+    }
+    Ok(())
+}
+
 fn cast_mode_from_str(s: &str) -> PyResult<CastMode> {
     match s.to_ascii_lowercase().as_str() {
         "strict" => Ok(CastMode::Strict),
@@ -162,7 +230,7 @@ fn merge_ingestion_options(
 }
 
 /// In-memory tabular dataset (mirrors `rust_data_processing::types::DataSet`).
-#[pyclass(name = "DataSet")]
+#[pyclass(name = "DataSet", from_py_object)]
 #[derive(Clone)]
 pub struct PyDataSet {
     pub(crate) inner: DataSet,
@@ -263,6 +331,94 @@ impl PyDataFrame {
                 modulus,
                 equals,
             })
+            .map(|inner| Self { inner })
+            .map_err(ingestion_err_to_py)
+    }
+
+    /// Compare `column`. `op` is `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `is_blank`, or `not_blank`.
+    ///
+    /// `eq`, `neq`, `gt`, `gte`, `lt`, and `lte` take `value`. `is_blank` and `not_blank` do not.
+    /// `not_blank` is the not-null filter. Rows that fail the comparison are dropped; use
+    /// [`Self::split_filter`] to hold them aside.
+    #[pyo3(signature = (column, op, value=None))]
+    fn filter_cmp(
+        &self,
+        column: String,
+        op: &str,
+        value: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let predicate = predicate_from_py(column, op, value)?;
+        self.inner
+            .clone()
+            .filter(predicate)
+            .map(|inner| Self { inner })
+            .map_err(ingestion_err_to_py)
+    }
+
+    /// Same comparisons as [`Self::filter_cmp`]. Returns `(matched, held_aside)`.
+    ///
+    /// `held_aside` is every row the comparison did not accept. The caller chooses what to do
+    /// with those rows.
+    #[pyo3(signature = (column, op, value=None))]
+    fn split_filter(
+        &self,
+        column: String,
+        op: &str,
+        value: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<(Self, Self)> {
+        let predicate = predicate_from_py(column, op, value)?;
+        let split = self
+            .inner
+            .clone()
+            .split_filter(predicate)
+            .map_err(ingestion_err_to_py)?;
+        Ok((
+            Self {
+                inner: split.matched,
+            },
+            Self {
+                inner: split.held_aside,
+            },
+        ))
+    }
+
+    /// Parse `column` with a strftime `format` such as `%Y-%m-%d`.
+    ///
+    /// Returns `(parsed, held_aside)`. `parsed` stores the column as a date. Rows that do not
+    /// match stay on `held_aside` with their original values.
+    #[pyo3(signature = (column, format))]
+    fn parse_date(&self, column: &str, format: &str) -> PyResult<(Self, Self)> {
+        let split = self
+            .inner
+            .clone()
+            .parse_date(column, format)
+            .map_err(ingestion_err_to_py)?;
+        Ok((
+            Self {
+                inner: split.matched,
+            },
+            Self {
+                inner: split.held_aside,
+            },
+        ))
+    }
+
+    /// Keep one row per key. `keep` is `first` or `last`. Extra rows are dropped.
+    #[pyo3(signature = (columns, keep))]
+    fn dedupe(&self, columns: Vec<String>, keep: &str) -> PyResult<Self> {
+        let keep = match keep.to_ascii_lowercase().as_str() {
+            "first" => DedupeKeep::First,
+            "last" => DedupeKeep::Last,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "dedupe keep must be 'first' or 'last'",
+                ));
+            }
+        };
+        let refs: Vec<&str> = columns.iter().map(|s| s.as_str()).collect();
+        self.inner
+            .clone()
+            .dedupe(&refs, keep)
             .map(|inner| Self { inner })
             .map_err(ingestion_err_to_py)
     }

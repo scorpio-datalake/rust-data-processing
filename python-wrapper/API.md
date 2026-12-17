@@ -54,7 +54,7 @@ Bindings for the [`rust-data-processing`](../README.md) crate. Types stay in **c
 
 **Database data without the `db` feature:** You only need **`--features db`** if you want **`ingest_from_db` / `ingest_from_db_infer`** (ConnectorX inside the native extension). If you already use **psycopg2**, **SQLAlchemy**, **asyncpg**, or any other Python DB API, run your query in Python, convert rows to `list[list]` aligned to a [schema](#conventions), and use **`DataSet(schema, rows)`**. Profiling, validation, SQL-on-`DataSet`, and pipelines work the same; you are not required to enable `db`.
 
-**`options`**: optional `dict` — `format` (`"csv"`, `"json"`, `"parquet"`, `"xml"`, `"excel"`, …), optional `excel_sheet_selection` (`mode`, `name`, `names` — see [README](README.md)), optional **incremental / watermark** keys (below), plus **observability** (below).
+**`options`**: optional `dict` — `format` (`"csv"`, `"json"`, `"parquet"`, `"xml"`, `"excel"`, …), optional `excel_sheet_selection` (`mode`, `name`, `names` — see [README](README.md)), optional `header_row_index` (0 is the first row; CSV and Excel) and `skip_footer_rows`, optional **incremental / watermark** keys (below), plus **observability** (below).
 
 ### Incremental / watermark (`options` dict)
 
@@ -129,6 +129,10 @@ ingest_from_path(
 |--------|--------|
 | `filter_eq(column, value)` | Equality on a single column. |
 | `filter_not_null(column)` | |
+| `filter_cmp(column, op, value=None)` | `op`: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `is_blank`, `not_blank`. Value comparisons take `value`. `is_blank` and `not_blank` do not. Drops rows that fail. Also `rdp.filter_cmp(frame, ...)`. |
+| `split_filter(column, op, value=None)` | Same ops. Returns `(matched, held_aside)`. Failed rows stay on `held_aside` with their original values. Also `rdp.split_filter(frame, ...)`. |
+| `parse_date(column, format)` | One strftime format, for example `%Y-%m-%d`. Returns `(matched, held_aside)`. Matched column is `date`. Spaces and tabs around the text are ignored. A miss stays on `held_aside` and is not rewritten as null. Also `rdp.parse_date(frame, ...)`. |
+| `dedupe(columns, keep="first")` | One row per key. `keep` is `first` or `last`. Extra rows are dropped. Also `rdp.dedupe(frame, ...)` and a `Dedupe` step in `transform_apply`. |
 | `filter_mod_eq_int64(column, modulus, equals)` | |
 | `select(columns)` | `list[str]` |
 | `rename(pairs)` | `list[tuple[str,str]]` |
@@ -204,7 +208,7 @@ Each dict has `"type"` and fields depending on type:
 | `transform_apply_json(dataset, spec_json)` | `spec_json` is JSON for Rust `TransformSpec` (serde shape). |
 | `transform_apply(dataset, spec)` | `spec` may be a `str` or a `dict` (serialized to JSON internally). |
 
-Serde uses Rust enum names for steps, e.g. `Select`, `Rename`, `Cast`, `FillNull`, `Utf8Truncate`, `Utf8Sha256Hex`, `Utf8RedactMiddle`, … and `DataType` variants as strings (`Int64`, `Float64`, …).
+Serde uses Rust enum names for steps, e.g. `Select`, `Rename`, `Cast`, `FillNull`, `Dedupe`, `Utf8Truncate`, `Utf8Sha256Hex`, `Utf8RedactMiddle`, … and `DataType` variants as strings (`Int64`, `Float64`, …). A dedupe step is `{"Dedupe": {"columns": ["id"], "keep": "first"}}` with `keep` of `first` or `last`.
 
 ---
 

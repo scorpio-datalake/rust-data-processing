@@ -70,6 +70,22 @@ pub(crate) fn parse_ingestion_options(
         opts.max_rows = Some(n as usize);
     }
 
+    if let Some(n) = obj.get("header_row_index") {
+        if n.is_null() {
+            opts.header_row_index = None;
+        } else if let Some(i) = n.as_u64() {
+            opts.header_row_index = Some(i as usize);
+        } else {
+            return Err("header_row_index must be a non-negative integer or null".into());
+        }
+    }
+    if let Some(n) = obj.get("skip_footer_rows") {
+        let Some(i) = n.as_u64() else {
+            return Err("skip_footer_rows must be a non-negative integer".into());
+        };
+        opts.skip_footer_rows = i as usize;
+    }
+
     Ok(opts)
 }
 

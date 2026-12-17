@@ -35,8 +35,10 @@ test_run_*.log
 .build_all_runs/
 build_all.log
 benchmarks.log
-# Local planning / story tracking — not for version control
+# Local planning / story tracking — not for version control.
+# `planning/` is the Linux path; `Planning/` does not match it.
 Planning/
+planning/
 
 # Java / Gradle outputs under bindings/java (never commit — run mvn/gradlew locally).
 bindings/java/**/build/
