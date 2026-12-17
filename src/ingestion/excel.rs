@@ -165,12 +165,29 @@ fn ingest_sheet_range(
     }
     .map_err(|e| wrap_schema_err_with_sheet(sheet, e))?;
 
-    let mut rows: Vec<Vec<Value>> = Vec::new();
-    for (idx0, row) in range.rows().enumerate() {
-        if idx0 <= header_row_idx {
-            continue;
-        }
+    // Drop footer rows before parsing so a non-numeric footer is not a type error.
+    let data_rows: Vec<(usize, &[Data])> = range
+        .rows()
+        .enumerate()
+        .filter(|(idx0, _)| *idx0 > header_row_idx)
+        .collect();
+    if skip_footer_rows > data_rows.len() {
+        return Err(wrap_schema_err_with_sheet(
+            sheet,
+            IngestionError::SchemaMismatch {
+                message: format!(
+                    "skip_footer_rows ({skip_footer_rows}) exceeds data row count ({})",
+                    data_rows.len()
+                ),
+            },
+        ));
+    }
+    let keep = data_rows.len() - skip_footer_rows;
 
+    // Use header_cells only to avoid unused warning in some feature builds.
+    let _ = header_cells;
+    let mut rows: Vec<Vec<Value>> = Vec::with_capacity(keep);
+    for (idx0, row) in data_rows.into_iter().take(keep) {
         // Report 1-based row number (Excel-like).
         let user_row = idx0 + 1;
 
@@ -182,22 +199,6 @@ fn ingest_sheet_range(
         }
         rows.push(out_row);
     }
-
-    // Use header_cells only to avoid unused warning in some feature builds.
-    let _ = header_cells;
-    if skip_footer_rows > rows.len() {
-        return Err(wrap_schema_err_with_sheet(
-            sheet,
-            IngestionError::SchemaMismatch {
-                message: format!(
-                    "skip_footer_rows ({skip_footer_rows}) exceeds data row count ({})",
-                    rows.len()
-                ),
-            },
-        ));
-    }
-    let keep = rows.len() - skip_footer_rows;
-    rows.truncate(keep);
     Ok(rows)
 }
 
